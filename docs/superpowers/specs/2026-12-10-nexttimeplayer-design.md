@@ -1,6 +1,7 @@
 # NextTimePlayer 设计规范
 
 - 日期：2026-12-10
+- 修订：2026-12-11 增补 M5 双通道路径（§8.7–§8.8 及 §2/§10/§12/§13 相关条款），经用户确认
 - 状态：已评审（第 1–3 部分经用户逐段确认）
 - 数据源：https://github.com/solar-42/fddm（房东的猫乐队公共资料库，发布协议 v3）
 - 目标交付：PWA 模式的现场演出音频播放器网站应用
@@ -39,15 +40,15 @@
   - `recordHash = sha256_hex( JCS(record) )`（RFC 8785 JSON 规范化，npm `canonicalize` 同款）。
   - `stateHash = sha256_hex( 按 id 升序拼接每行 "id\trecordHash\n" )`。
   - 增量行 = 与基线相比 `recordHash` 变化的**整记录**（含 `kind:"tombstone"` 墓碑记录）；`activeRecordCount` = 非墓碑记录数。
-- 仓库贡献要求（CONTRIBUTING.md）：修改既有记录保持 id、`revision` 递增、更新 UTC `updatedAt`、保留 `sources` 与公开依据；删除用同 id 墓碑；「App 自动建 PR 的服务端入口尚未实现」——本项目补齐该入口（浏览器直连 + Device Flow）。
+- 仓库贡献要求（CONTRIBUTING.md）：修改既有记录保持 id、`revision` 递增、更新 UTC `updatedAt`、保留 `sources` 与公开依据；删除用同 id 墓碑；「App 自动建 PR 的服务端入口尚未实现」——本项目补齐该入口（M5 起双通道路径：有 GitHub 账号走浏览器直连 + Device Flow；无账号经 Worker 代提交，见 §8.8）。
 
 ## 2. 范围与非目标
 
-**范围内**：资料库同步（快照+增量）、演出浏览/搜索/筛选、演出详情与歌单、B站 音频提取播放（含多链接、多分P、整场连播）、字幕歌词（自备 Cookie + 降级）、离线音频/歌词缓存、GitHub Device Flow 贡献 PR（纠错 + 视频链接推荐）与深链接兜底、双主题 PWA。
+**范围内**：资料库同步（快照+增量）、演出浏览/搜索/筛选、演出详情与歌单、B站 音频提取播放（含多链接、多分P、整场连播）、字幕歌词（自备 Cookie + 降级）、离线音频/歌词缓存、GitHub Device Flow 贡献 PR（纠错 + 视频链接推荐）、无账号 Worker 代提交、深链接兜底、双主题 PWA。
 
 **非目标（本期不做）**：
 
-- 应用账号体系、任何形式的用户登录（贡献授权仅使用用户自己的 GitHub 身份，属外部授权，不算应用账号）。
+- 应用账号体系、任何形式的用户登录（贡献授权仅使用用户自己的 GitHub 身份，属外部授权，不算应用账号；无 GitHub 账号者经 Worker 无状态代提交，bot 名义、内容不落盘，§8.8，仍不建立应用账号）。
 - fddm 的私人数据模型（`.nexttime` 双分区包、个人回忆/到场/覆盖层）——本项目不读写该格式。
 - 服务端缓存或再分发音频/字幕（离线缓存只存在于用户设备；服务端 `no-store`）。
 - 非 B站 平台的音频提取（weibo 等外链只做展示与外跳）。
@@ -346,6 +347,30 @@ checkSync(force?):
 
 无任何 secret；两端点限流（每 IP 20 次/分钟）；响应原样返回并附 CORS 头。
 
+### 8.7 PR 创建代理（大陆网络容错，方案 2）
+
+`api.github.com` 在大陆网络下可达性不稳定（§1.3 的 CORS 可行 ≠ 网络可达）。v1 采用最小代理策略：
+
+- device-code / device-token 已为 Worker 透传（§8.6），不受影响。
+- **PR 创建**（§8.4 步骤 7 `POST /repos/solar-42/fddm/pulls`）改经 `POST /api/gh/pulls` 透传：请求体 `{title, head, base, body}`，`Authorization: Bearer <用户 token>` 头透传至 `api.github.com`；响应与状态码原样返回。Worker 不落盘、不写日志（token 与正文仅内存透传）、`no-store`；限流并入 `/api/gh/*` 每 IP 20 次/分钟。
+- 其余 API 调用（fork、merge-upstream、git refs、contents、pulls/{n} 状态查询）保持浏览器直连 `api.github.com`；失败按 §9.3「贡献失败」给出可读原因并保留编辑内容，由用户重试。
+- CSP `connect-src` 无需为代理变更（`/api/gh/*` 同源）。
+
+### 8.8 无账号代提交（双通道路径）
+
+无 GitHub 账号的用户经 **Worker 工具账号代提交**，与 §8.2–8.4 的署名路径并存：
+
+- **凭据**：GitHub App（部署文档收录）：权限仅 `contents: write` + `pull_requests: write`，仅安装到 `solar-42/fddm`；Worker secrets 存 `GITHUB_APP_ID` 与 `GITHUB_APP_PRIVATE_KEY`（RS256 私有 PEM），按需换安装令牌（≤1h 短期、可随时吊销）。PR 以 App 机器人名义创建，不能绕过仓库 CI 与人工 merge——凭据泄露的最坏后果限于制造 PR 噪音。
+- **端点**：`POST /api/gh/contribute`，请求体 `{record, title, body, turnstileToken, statement}`（record = 客户端按 §8.3 规则构造好的新记录 JSON）。Worker 校验与执行：
+  1. Turnstile 站点校验（secret `TURNSTILE_SECRET`；前端用构建变量 `VITE_TURNSTILE_SITE_KEY`；站点键未配置的本地/自托管构建跳过校验）；
+  2. KV 限流：每 IP 3 次/小时（namespace `RATE_LIMIT`）；
+  3. zod 预校验（shared record schema）+ 白名单 diff 校验：拉取 `data/events/{id}.json` 现状，仅允许 §8.3 白名单字段变化、`revision+1`、`id/kind/schemaVersion` 不变、既有 `sources` 保留；
+  4. 以安装令牌建分支（`bot/contribute/{id 前 8 位}-{ts}`）、提交（contents API）、开 PR（正文按模板四段 + 「贡献者：{署名|匿名}（未验证）」）；
+  5. 返回 `{prUrl, prNumber, branch}`。
+- **无状态**：贡献内容不经服务端持久化（不落 KV/日志；限流键仅存 IP 计数），仅经 Worker 透传到 GitHub 公开仓库——§2/§10「服务端不持久化用户数据」的明确豁免。
+- **形态约束不变**：场景 A/B、表单、diff 预览、深链兜底、状态追踪与署名路径共用（§8.3–8.5）；两条通道产出的 PR 在「我的贡献」中同样追踪（无账号者按本机记录追踪）。
+- **CSP**：为 Turnstile 放行 `https://challenges.cloudflare.com`（script/frame/connect），其余第三方仍禁止。
+
 ## 9. UI / UX
 
 ### 9.1 信息架构与路由
@@ -390,8 +415,8 @@ checkSync(force?):
 
 ## 10. 安全与隐私
 
-- Worker：严格参数校验；字幕 src 主机白名单；`X-Bili-Cookie` 仅透传至 B站 字幕接口，任何日志剥离；catalog 镜像只允许固定仓库与资产名。
-- 客户端 CSP：`default-src 'self'`；`connect-src 'self' https://api.github.com`；`img-src 'self' data:`；禁内联脚本（Vite 构建产物兼容）。
+- Worker：严格参数校验；字幕 src 主机白名单；`X-Bili-Cookie` 仅透传至 B站 字幕接口，任何日志剥离；catalog 镜像只允许固定仓库与资产名；gh 透传与代提交端点不落盘、不写日志、`no-store`，代提交限流计数仅存 IP。
+- 客户端 CSP：`default-src 'self'`；`connect-src 'self' https://api.github.com https://challenges.cloudflare.com`；`script-src 'self' https://challenges.cloudflare.com`；`frame-src https://challenges.cloudflare.com`；`img-src 'self' data:`；禁内联脚本（Vite 构建产物兼容；`challenges.cloudflare.com` 仅为 Turnstile 放行，其余第三方仍禁止）。
 - 贡献 token：最小 scope `public_repo`；默认 `sessionStorage`；断开即清。
 - 不在服务端持久化任何用户数据；无分析脚本（首版）。
 - 音频与字幕字节仅流经 Worker（`no-store`），不做服务端缓存与再分发。
@@ -414,7 +439,7 @@ checkSync(force?):
 - CI（GitHub Actions）：`lint → typecheck → test → build(web+worker) → e2e(mock)`。
 - 部署（文档化步骤）：
   1. Cloudflare Pages 连接仓库：build `pnpm build:web`，输出 `apps/web/dist`，Functions 目录 `apps/web/functions`。
-  2. 环境变量 `VITE_GITHUB_CLIENT_ID`。
+  2. 环境变量 `VITE_GITHUB_CLIENT_ID`、`VITE_TURNSTILE_SITE_KEY`；Worker secrets `GITHUB_APP_ID`、`GITHUB_APP_PRIVATE_KEY`（GitHub App 私钥 PEM，§8.8）、`TURNSTILE_SECRET`；KV namespace 绑定 `RATE_LIMIT`（代提交限流）。
   3. Cloudflare 速率限制规则（推荐）：`/api/bili/stream*` 每 IP 60 次/分钟；`/api/gh/*` 每 IP 20 次/分钟。
   4. 可选自定义域。
 - 无其他后端、无数据库、无付费服务。
@@ -427,7 +452,7 @@ checkSync(force?):
 | M2 播放层 | resolve/stream、曲目模型 v2、播放器、Media Session | 多链多P演出整场连播；Range 拖动正常；锁屏控制可用；错误降级正确 |
 | M3 歌词层 | Cookie 设置、字幕轨、歌词视图、降级 | 配 Cookie 的真实视频出词并同步高亮；无 Cookie 优雅降级；歌词离线可看 |
 | M4 离线层 | 手动/自动音频缓存、SW Range 切片、缓存管理 | 飞行模式完整播放已缓存整场；配额与 LRU 工作 |
-| M5 贡献层 | Device Flow、编辑表单、diff 预览、PR、状态追踪、深链兜底 | fork 演练 PR 成功；409 冲突提示正确；深链接可用 |
+| M5 贡献层 | Device Flow、编辑表单、diff 预览、PR、状态追踪、深链兜底、无账号 Worker 代提交（双通道路径） | fork 演练 PR 成功；无账号代提交演练成功（bot 名义、CI 校验通过）；409 冲突提示正确；深链接可用 |
 | M6 打磨 | 双主题、a11y、状态设计、安装引导、部署文档 | Lighthouse installable + PWA 通过；AA 抽查通过；文档完整 |
 
 ## 14. 风险与对策
