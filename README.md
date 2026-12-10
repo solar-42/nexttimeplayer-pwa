@@ -6,7 +6,7 @@
 
 ## 状态
 
-设计阶段。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
+M1 数据层已合入 main；M2 播放层已完成，待真机冒烟。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
 
 ## 架构概览
 
@@ -40,3 +40,13 @@ pnpm dev
 - [ ] 详情页展示歌单分组、场次信息与视频外链
 - [ ] 设置页显示版本 r5 与上次同步时间；「检查更新」手动触发成功
 - [ ] 断网且页面已打开时：列表/详情仍可浏览与操作（数据来自 IndexedDB；离线刷新依赖 Service Worker，属 M4）
+
+## M2 验收清单（人工冒烟，真实网络）
+
+- [ ] 打开含 B站 链接的演出详情，点「播放整场」：队列按歌单顺序生成并从第一首开始播放
+- [ ] 多链接/多分P 演出：整场连续播放，曲目自动切换
+- [ ] 拖动播放页进度条：拖动后继续播放（Network 面板可见 206 响应）
+- [ ] 锁屏/控制中心：播放、暂停、上下一首、拖动进度生效（Android Chrome 与 iOS Safari 各验证一次）
+- [ ] 错误降级：断网或视频不可播时约 15s 内出现提示，并可「在 B站 看原视频」
+- [ ] 刷新页面：播放队列恢复显示（MiniPlayer），但不自动续播
+- [ ] 手机浏览：MiniPlayer 不遮挡页面底部内容
