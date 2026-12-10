@@ -1,0 +1,113 @@
+import type { EventRecord } from "@nexttimeplayer/shared";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EventTracks } from "../components/EventTracks";
+import { audioCacheKey, cacheTrack } from "../lib/audioCache";
+import { db } from "../lib/db";
+
+vi.mock("../lib/bili", () => {
+  const fixture = {
+    bvid: "BV1Md4y1T7VW",
+    title: "长春站巡演全场",
+    desc: "",
+    duration: 600,
+    pages: [
+      { cid: "111", page: 1, part: "云烟成雨", duration: 300 },
+      { cid: "222", page: 2, part: "秋酿", duration: 300 },
+    ],
+  };
+  return {
+    isBilibiliUrl: (url: string) => /bilibili\.com|b23\.tv/.test(url),
+    biliApi: {
+      resolve: vi.fn(async () => fixture),
+      streamUrl: (bvid: string, cid: string, q: string) => `/api/bili/stream?bvid=${bvid}&cid=${cid}&q=${q}`,
+    },
+  };
+});
+
+vi.mock("../lib/audioCache", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/audioCache")>();
+  return {
+    ...actual,
+    cacheTrack: vi.fn(async () => ({})),
+    deleteTrack: vi.fn(async () => undefined),
+  };
+});
+
+const event: EventRecord = {
+  schemaVersion: 1,
+  id: "11111111-1111-4111-8111-111111111111",
+  kind: "event",
+  revision: 1,
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  sources: [],
+  data: {
+    title: "长春站巡演",
+    artistIds: [],
+    performanceType: "concert",
+    originalType: "巡演",
+    status: "unknown",
+    time: { date: "2022-07-29" },
+    location: { mode: "physical", city: "长春", region: "吉林", venue: "GIGO", address: null },
+    setlistStatus: "partial",
+    setlist: [
+      { id: "49307814-94f9-5696-b157-decd1cfc3a2e", position: 1, section: "main", parts: [{ title: "秋酿" }] },
+      { id: "5b2f1f7e-9a7e-4cbd-8f5a-2c9f0d1a3b4c", position: 2, section: "main", parts: [{ title: "云烟成雨" }] },
+    ],
+    links: [{ label: "长春站全场", url: "https://www.bilibili.com/video/BV1Md4y1T7VW/", kind: "video" }],
+  },
+};
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+  await db.audioCache.clear();
+});
+
+describe("EventTracks", () => {
+  it("renders the resolved track list", async () => {
+    render(<EventTracks event={event} />);
+    expect(await screen.findByText("云烟成雨")).toBeInTheDocument();
+    expect(screen.getByText("秋酿")).toBeInTheDocument();
+  });
+
+  it("caches a single track and marks it cached", async () => {
+    const user = userEvent.setup();
+    render(<EventTracks event={event} />);
+    const buttons = await screen.findAllByRole("button", { name: "缓存" });
+    await user.click(buttons[0]!);
+    await waitFor(() =>
+      expect(vi.mocked(cacheTrack)).toHaveBeenCalledWith(
+        expect.objectContaining({ bvid: "BV1Md4y1T7VW", eventId: event.id }),
+        expect.anything(),
+      ),
+    );
+    expect(await screen.findByText("已缓存")).toBeInTheDocument();
+  });
+
+  it("skips already cached tracks in the cache-all action", async () => {
+    await db.audioCache.put({
+      key: audioCacheKey("BV1Md4y1T7VW", "111"),
+      bvid: "BV1Md4y1T7VW",
+      cid: "111",
+      title: "云烟成雨",
+      eventId: event.id,
+      bytes: 1,
+      cachedAt: 1,
+    });
+    const user = userEvent.setup();
+    render(<EventTracks event={event} />);
+    await screen.findByText("已缓存");
+    await user.click(screen.getByRole("button", { name: "整场缓存" }));
+    await waitFor(() => expect(vi.mocked(cacheTrack)).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(cacheTrack).mock.calls[0]?.[0]).toMatchObject({ cid: "222" });
+  });
+
+  it("greys out uncached tracks and disables caching while offline", async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    render(<EventTracks event={event} />);
+    expect(await screen.findAllByText("需联网")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "整场缓存" })).toBeDisabled();
+  });
+});
