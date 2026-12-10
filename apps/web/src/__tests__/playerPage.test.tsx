@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../app/App";
 import { biliApi } from "../lib/bili";
 import { useCatalogStore } from "../lib/catalogStore";
-import { db } from "../lib/db";
+import { DEFAULT_SETTINGS, db } from "../lib/db";
 import { usePlayerStore } from "../lib/playerStore";
 
 vi.mock("../lib/sync", () => ({
@@ -25,6 +25,8 @@ vi.mock("../lib/bili", () => {
     isBilibiliUrl: (url: string) => /bilibili\.com|b23\.tv/.test(url),
     biliApi: {
       resolve: vi.fn(async () => fixture),
+      subtitles: vi.fn(async () => ({ subtitles: [] })),
+      subtitle: vi.fn(async () => ({ body: [] })),
       streamUrl: (bvid: string, cid: string, q: string) => `/api/bili/stream?bvid=${bvid}&cid=${cid}&q=${q}`,
     },
   };
@@ -81,6 +83,7 @@ beforeEach(async () => {
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   sessionStorage.clear();
+  await db.settings.clear();
   await db.records.clear();
   await db.syncMeta.clear();
   await db.records.put(catalogRecord);
@@ -109,7 +112,7 @@ afterEach(() => {
 });
 
 function renderAt(path: string) {
-  render(
+  return render(
     <MemoryRouter initialEntries={[path]}>
       <AppRoutes />
     </MemoryRouter>,
@@ -199,6 +202,32 @@ describe("PlayerPage", () => {
   it("still shows the global mini player outside the player page", async () => {
     renderAt(`/events/${eventId}`);
     expect(await screen.findByRole("link", { name: /秋酿 \(Live\)/ })).toBeInTheDocument();
+  });
+
+  it("renders the lyrics panel with fetched lines", async () => {
+    vi.mocked(biliApi.subtitles).mockResolvedValueOnce({
+      subtitles: [{ lan: "ai-zh", lanDoc: "中文（AI生成）", url: "https://i0.hdslb.com/ai.json" }],
+    });
+    vi.mocked(biliApi.subtitle).mockResolvedValueOnce({
+      body: [
+        { from: 0, to: 3, content: "第一句" },
+        { from: 3, to: 6, content: "第二句" },
+      ],
+    });
+    renderAt("/player");
+    expect(await screen.findByText("第一句")).toBeInTheDocument();
+  });
+
+  it("requests a screen wake lock on the player page when enabled", async () => {
+    const release = vi.fn(async () => {});
+    const request = vi.fn(async () => ({ release }));
+    Object.defineProperty(navigator, "wakeLock", { configurable: true, value: { request } });
+    await db.settings.put({ ...DEFAULT_SETTINGS, wakeLock: true });
+    const { unmount } = renderAt("/player");
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith("screen"));
+    unmount();
+    await vi.waitFor(() => expect(release).toHaveBeenCalled());
+    Reflect.deleteProperty(navigator, "wakeLock");
   });
 });
 

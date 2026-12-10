@@ -1,6 +1,9 @@
+import { useEffect } from "react";
 import { Link } from "react-router";
 import { EmptyState } from "../components/EmptyState";
+import { LyricsPanel } from "../components/LyricsPanel";
 import { coverColors } from "../lib/cover";
+import { getSettings } from "../lib/db";
 import { formatClock, setlistMatchLabel } from "../lib/format";
 import { usePlayerStore } from "../lib/playerStore";
 
@@ -22,6 +25,31 @@ export function PlayerPage() {
   const playTrackAt = usePlayerStore((s) => s.playTrackAt);
   const retryLastEvent = usePlayerStore((s) => s.retryLastEvent);
   const lastEventBiliUrl = usePlayerStore((s) => s.lastEventBiliUrl);
+
+  useEffect(() => {
+    let cancelled = false;
+    let sentinel: WakeLockSentinel | null = null;
+    void getSettings()
+      .then((settings) => {
+        if (cancelled || !settings.wakeLock) return;
+        if (typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
+        void navigator.wakeLock
+          .request("screen")
+          .then((lock) => {
+            if (cancelled) {
+              void lock.release().catch(() => undefined);
+              return;
+            }
+            sentinel = lock;
+          })
+          .catch(() => undefined);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (sentinel !== null) void sentinel.release().catch(() => undefined);
+    };
+  }, []);
 
   const track = queue[currentIndex];
   if (track === undefined) {
@@ -78,6 +106,7 @@ export function PlayerPage() {
         </p>
         {loading ? <p className="text-xs text-accent">缓冲中…</p> : null}
       </section>
+      <LyricsPanel track={track} />
       {error !== null ? (
         <section className="space-y-2 rounded-xl border border-line bg-surface p-3 text-center text-sm">
           <p className="text-accent">{error}</p>
