@@ -2375,6 +2375,7 @@ git commit -m "feat: 资料库同步编排（四层校验、增量/快照、暂�
 - Create: `apps/web/src/routes/{HomePage,EventsPage,EventDetailPage,SettingsPage}.tsx`
 - Modify: `apps/web/src/app/App.tsx`（占位页 → Shell + 真实页面；`App` 组件与 `AppRoutes` 均导出）
 - Modify: `apps/web/src/main.tsx`（改用 `App`）
+- Modify: `apps/web/src/__tests__/app.smoke.test.tsx`（占位页「首页」断言随真实页面替换为导航链接 + 搜索框断言；协调方裁定同步）
 - Test: `apps/web/src/__tests__/pages.test.tsx`
 
 **Interfaces:**
