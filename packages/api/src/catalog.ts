@@ -40,7 +40,7 @@ async function serveAsset(
   );
   if (cache) {
     const hit = await cache.match(cacheKey);
-    if (hit) return hit;
+    if (hit) return new Response(hit.body, hit);
   }
   let upstream: Response;
   try {
@@ -90,16 +90,26 @@ export function createApiApp(deps: ApiDeps = {}): Hono {
   app.get("/api/catalog/latest", async (c) => {
     const response = await serveAsset(fetchUpstream, RELEASE_LATEST_URL, null, false, waitUntilFor(c));
     if (!response.ok) return response;
-    const parsed = channelSchema.safeParse(await response.clone().json());
-    if (!parsed.success) return Response.json({ error: "invalid_channel" }, { status: 502 });
+    let valid: boolean;
+    try {
+      valid = channelSchema.safeParse(await response.clone().json()).success;
+    } catch {
+      valid = false;
+    }
+    if (!valid) return Response.json({ error: "invalid_channel" }, { status: 502 });
     return response;
   });
 
   app.get("/api/catalog/manifest", async (c) => {
     const response = await serveAsset(fetchUpstream, `${RELEASE_ASSET_BASE}manifest.json`, null, false, waitUntilFor(c));
     if (!response.ok) return response;
-    const parsed = manifestSchema.safeParse(await response.clone().json());
-    if (!parsed.success) return Response.json({ error: "invalid_manifest" }, { status: 502 });
+    let valid: boolean;
+    try {
+      valid = manifestSchema.safeParse(await response.clone().json()).success;
+    } catch {
+      valid = false;
+    }
+    if (!valid) return Response.json({ error: "invalid_manifest" }, { status: 502 });
     return response;
   });
 

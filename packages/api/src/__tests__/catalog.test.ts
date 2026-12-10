@@ -83,4 +83,19 @@ describe("catalog mirror", () => {
     expect((await app.request("/api/catalog/snapshot?sha256=xyz")).status).toBe(400);
     expect((await app.request("/api/catalog/delta?from=0")).status).toBe(400);
   });
+
+  it("maps non-JSON upstream bodies to 502", async () => {
+    const app = createApiApp({
+      fetchUpstream: makeFetch({
+        "latest.json": () => new Response("not json"),
+        "manifest.json": () => new Response("not json"),
+      }),
+    });
+    const latest = await app.request("/api/catalog/latest");
+    expect(latest.status).toBe(502);
+    expect(((await latest.json()) as { error: string }).error).toBe("invalid_channel");
+    const manifest = await app.request("/api/catalog/manifest");
+    expect(manifest.status).toBe(502);
+    expect(((await manifest.json()) as { error: string }).error).toBe("invalid_manifest");
+  });
 });
