@@ -30,3 +30,4 @@ test-results/
 npm-debug.log*
 pnpm-debug.log*
 .superpowers/
+.worktrees/
