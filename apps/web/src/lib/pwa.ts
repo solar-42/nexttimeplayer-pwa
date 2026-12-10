@@ -43,8 +43,9 @@ export function setupServiceWorker(options: SetupOptions): UpdateHandle {
   let registration: RegistrationLike | null = null;
   let waiting: ServiceWorkerLike | null = null;
   let disposed = false;
+  const hadController = container.controller !== null;
   container.addEventListener("controllerchange", () => {
-    if (!disposed) reload();
+    if (!disposed && hadController) reload();
   });
   const watch = (worker: ServiceWorkerLike | null | undefined) => {
     if (!worker) return;

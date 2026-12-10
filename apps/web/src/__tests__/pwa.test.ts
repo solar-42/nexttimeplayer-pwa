@@ -70,4 +70,13 @@ describe("setupServiceWorker", () => {
     expect(() => handle.applyUpdate()).not.toThrow();
     expect(() => handle.dispose()).not.toThrow();
   });
+
+  it("does not reload when the service worker first claims the page", async () => {
+    const harness = makeHarness();
+    (harness.container as { controller: unknown | null }).controller = null;
+    const reload = vi.fn();
+    setupServiceWorker({ container: harness.container, onUpdateReady: vi.fn(), reload });
+    harness.fireControllerChange();
+    expect(reload).not.toHaveBeenCalled();
+  });
 });
