@@ -99,3 +99,148 @@ describe("bili resolve", () => {
     expect(((await res.json()) as { error: string }).error).toBe("upstream_unavailable");
   });
 });
+
+const AUDIO_HIGH = "https://upos.example.com/audio-30280.m4s?deadline=9999999999";
+const AUDIO_LOW = "https://upos.example.com/audio-30232.m4s?deadline=9999999999";
+
+function playurlRoute(
+  urls: { high?: string; low?: string } = { high: AUDIO_HIGH, low: AUDIO_LOW },
+  durl?: Array<{ url: string }>,
+): Route {
+  return {
+    match: (url) => url.includes("/x/player/playurl"),
+    handle: () =>
+      Response.json({
+        code: 0,
+        data: {
+          dash: {
+            audio: [
+              { id: 30216, baseUrl: "https://upos.example.com/audio-30216.m4s" },
+              { id: 30280, baseUrl: urls.high },
+              { id: 30232, baseUrl: urls.low },
+            ],
+          },
+          durl,
+        },
+      }),
+  };
+}
+
+function audioRoute(url: string, status: number, body = new Uint8Array([1, 2, 3])): Route {
+  return {
+    match: (u) => u === url,
+    handle: () =>
+      new Response(body, {
+        status,
+        headers: {
+          "content-range": "bytes 0-2/100",
+          "accept-ranges": "bytes",
+          "content-length": String(body.byteLength),
+          "content-type": "audio/mp4",
+          "set-cookie": "sid=secret",
+        },
+      }),
+  };
+}
+
+const streamQuery = "/api/bili/stream?bvid=BV1Md4y1T7VW&cid=111&q=";
+
+describe("bili stream", () => {
+  it("passes through a ranged 206 with allowlisted headers only", async () => {
+    const { fetch: upstream, calls } = routedFetch([playurlRoute(), audioRoute(AUDIO_HIGH, 206)]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(`${streamQuery}high`, { headers: { Range: "bytes=0-2" } });
+    expect(res.status).toBe(206);
+    expect(res.headers.get("content-range")).toBe("bytes 0-2/100");
+    expect(res.headers.get("accept-ranges")).toBe("bytes");
+    expect(res.headers.get("content-type")).toBe("audio/mp4");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("set-cookie")).toBeNull();
+    const audioCall = calls.find((c) => c.url === AUDIO_HIGH);
+    const headers = audioCall?.init?.headers as Record<string, string>;
+    expect(headers.Range).toBe("bytes=0-2");
+    expect(headers.Referer).toBe("https://www.bilibili.com/");
+  });
+
+  it("maps q=low to the 30232 stream", async () => {
+    const { fetch: upstream, calls } = routedFetch([playurlRoute(), audioRoute(AUDIO_LOW, 200)]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(`${streamQuery}low`);
+    expect(res.status).toBe(200);
+    expect(calls.some((c) => c.url === AUDIO_LOW)).toBe(true);
+  });
+
+  it("drops Range when full=1", async () => {
+    const { fetch: upstream, calls } = routedFetch([playurlRoute(), audioRoute(AUDIO_HIGH, 200)]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(`${streamQuery}high&full=1`, { headers: { Range: "bytes=0-2" } });
+    expect(res.status).toBe(200);
+    const audioCall = calls.find((c) => c.url === AUDIO_HIGH);
+    const headers = audioCall?.init?.headers as Record<string, string>;
+    expect(headers.Range).toBeUndefined();
+  });
+
+  it("falls back to durl mp4 audio when dash is absent", async () => {
+    const mp4 = "https://upos.example.com/legacy-video.mp4?deadline=9999999999";
+    const { fetch: upstream } = routedFetch([
+      {
+        match: (url) => url.includes("/x/player/playurl"),
+        handle: () => Response.json({ code: 0, data: { durl: [{ url: mp4 }] } }),
+      },
+      audioRoute(mp4, 200),
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(`${streamQuery}high`);
+    expect(res.status).toBe(200);
+  });
+
+  it("returns 415 for flv durl fallbacks", async () => {
+    const { fetch: upstream } = routedFetch([
+      {
+        match: (url) => url.includes("/x/player/playurl"),
+        handle: () => Response.json({ code: 0, data: { durl: [{ url: "https://upos.example.com/v.flv?x=1" }] } }),
+      },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(`${streamQuery}high`);
+    expect(res.status).toBe(415);
+    expect(((await res.json()) as { error: string }).error).toBe("flv_unsupported");
+  });
+
+  it("re-resolves once on 403 and retries with the fresh url", async () => {
+    const fresh = "https://upos.example.com/audio-fresh.m4s?deadline=9999999999";
+    let playurlCalls = 0;
+    const { fetch: upstream, calls } = routedFetch([
+      {
+        match: (url) => url.includes("/x/player/playurl"),
+        handle: () => {
+          playurlCalls += 1;
+          const url = playurlCalls === 1 ? AUDIO_HIGH : fresh;
+          return Response.json({ code: 0, data: { dash: { audio: [{ id: 30280, baseUrl: url }] } } });
+        },
+      },
+      audioRoute(AUDIO_HIGH, 403),
+      audioRoute(fresh, 200),
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(`${streamQuery}high`);
+    expect(res.status).toBe(200);
+    expect(playurlCalls).toBe(2);
+    expect(calls.some((c) => c.url === fresh)).toBe(true);
+  });
+
+  it("maps a second consecutive 403 to 502", async () => {
+    const { fetch: upstream } = routedFetch([playurlRoute(), audioRoute(AUDIO_HIGH, 403)]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(`${streamQuery}high`);
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as { error: string }).error).toBe("upstream_unavailable");
+  });
+
+  it("rejects invalid parameters", async () => {
+    const app = createApiApp({ fetchUpstream: routedFetch([]).fetch });
+    expect((await app.request("/api/bili/stream?bvid=xx&cid=1&q=high")).status).toBe(400);
+    expect((await app.request("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=abc&q=high")).status).toBe(400);
+    expect((await app.request("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=1&q=ultra")).status).toBe(400);
+  });
+});

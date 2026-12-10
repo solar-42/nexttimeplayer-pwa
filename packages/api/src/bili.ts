@@ -14,6 +14,15 @@ const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 const UPSTREAM_HEADERS = { "User-Agent": UA, Referer: "https://www.bilibili.com/" };
 const RESOLVE_TTL_MS = 10 * 60 * 1000;
+const PLAYURL_URL = "https://api.bilibili.com/x/player/playurl";
+const CID_RE = /^\d+$/;
+const URL_TTL_CAP_MS = 10 * 60 * 1000;
+const URL_TTL_MARGIN_MS = 2 * 60 * 1000;
+const QUALITY_PRIORITY: Record<"high" | "low", number[]> = {
+  high: [30280, 30232, 30216],
+  low: [30232, 30216],
+};
+const PASSTHROUGH_HEADERS = ["content-range", "accept-ranges", "content-length", "content-type"];
 
 const jsonError = (status: number, code: string) => Response.json({ error: code }, { status });
 
@@ -28,11 +37,89 @@ interface ViewJson {
   };
 }
 
+interface PlayurlJson {
+  code?: number;
+  data?: {
+    dash?: { audio?: Array<{ id?: number; baseUrl?: string; backupUrl?: string[] }> };
+    durl?: Array<{ url?: string }>;
+  };
+}
+
 const bvidInText = (text: string): string | null => text.match(/BV[0-9A-Za-z]{10}/)?.[0] ?? null;
 
 export function mountBiliRoutes(app: Hono, deps: BiliDeps = {}): void {
   const fetchUpstream = deps.fetchUpstream ?? fetch;
   const resolveCache = new Map<string, { expiresAt: number; value: BiliResolveResponse }>();
+
+  const audioCache = new Map<string, { url: string; expiresAt: number }>();
+
+  type AudioTarget = { kind: "ok"; url: string; expiresAt: number } | { kind: "unsupported" } | { kind: "error" };
+
+  function expiryOf(url: string): number {
+    const capped = Date.now() + URL_TTL_CAP_MS;
+    try {
+      const deadline = Number(new URL(url).searchParams.get("deadline"));
+      if (Number.isFinite(deadline) && deadline > 0) {
+        return Math.min(capped, deadline * 1000) - URL_TTL_MARGIN_MS;
+      }
+    } catch {
+      // 非法 URL 走封顶 TTL
+    }
+    return capped - URL_TTL_MARGIN_MS;
+  }
+
+  async function resolveAudio(bvid: string, cid: string, q: "high" | "low"): Promise<AudioTarget> {
+    const key = `${bvid}:${cid}:${q}`;
+    const cached = audioCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return { kind: "ok", ...cached };
+    audioCache.delete(key);
+    let json: PlayurlJson;
+    try {
+      const res = await fetchUpstream(`${PLAYURL_URL}?bvid=${bvid}&cid=${cid}&fnval=4048&fourk=0`, {
+        headers: UPSTREAM_HEADERS,
+      });
+      if (!res.ok) return { kind: "error" };
+      json = (await res.json()) as PlayurlJson;
+    } catch {
+      return { kind: "error" };
+    }
+    if (json.code !== 0 || !json.data) return { kind: "error" };
+    const audio = json.data.dash?.audio ?? [];
+    let url: string | null = null;
+    for (const id of QUALITY_PRIORITY[q]) {
+      const hit = audio.find((a) => a.id === id);
+      const candidate = hit?.baseUrl ?? hit?.backupUrl?.[0] ?? null;
+      if (candidate !== null) {
+        url = candidate;
+        break;
+      }
+    }
+    if (url === null) {
+      const fallback = json.data.durl?.[0]?.url ?? null;
+      if (fallback === null) return { kind: "unsupported" };
+      let pathname: string;
+      try {
+        pathname = new URL(fallback).pathname.toLowerCase();
+      } catch {
+        return { kind: "unsupported" };
+      }
+      if (!pathname.endsWith(".mp4")) return { kind: "unsupported" };
+      url = fallback;
+    }
+    const target = { url, expiresAt: expiryOf(url) };
+    if (target.expiresAt > Date.now()) audioCache.set(key, target);
+    return { kind: "ok", ...target };
+  }
+
+  async function fetchAudio(url: string, range: string | null): Promise<Response | null> {
+    try {
+      const headers: Record<string, string> = { ...UPSTREAM_HEADERS };
+      if (range !== null) headers.Range = range;
+      return await fetchUpstream(url, { headers });
+    } catch {
+      return null;
+    }
+  }
 
   async function resolveBvidFromUrl(raw: string): Promise<string | null> {
     let parsed: URL;
@@ -100,5 +187,36 @@ export function mountBiliRoutes(app: Hono, deps: BiliDeps = {}): void {
     const resolved = await fetchResolve(bvid);
     if (resolved === null) return jsonError(502, "upstream_unavailable");
     return Response.json(resolved);
+  });
+
+  app.get("/api/bili/stream", async (c) => {
+    const bvid = c.req.query("bvid") ?? "";
+    const cid = c.req.query("cid") ?? "";
+    const q = c.req.query("q");
+    if (!BVID_RE.test(bvid)) return jsonError(400, "invalid_bvid");
+    if (!CID_RE.test(cid)) return jsonError(400, "invalid_cid");
+    if (q !== "high" && q !== "low") return jsonError(400, "invalid_q");
+    const range = c.req.query("full") === "1" ? null : (c.req.header("range") ?? null);
+
+    const first = await resolveAudio(bvid, cid, q);
+    if (first.kind === "unsupported") return jsonError(415, "flv_unsupported");
+    if (first.kind === "error") return jsonError(502, "upstream_unavailable");
+    let upstream = await fetchAudio(first.url, range);
+    if (upstream !== null && (upstream.status === 403 || upstream.status === 410)) {
+      audioCache.delete(`${bvid}:${cid}:${q}`);
+      const second = await resolveAudio(bvid, cid, q);
+      if (second.kind !== "ok") return jsonError(502, "upstream_unavailable");
+      upstream = await fetchAudio(second.url, range);
+    }
+    if (upstream === null || (upstream.status !== 200 && upstream.status !== 206)) {
+      return jsonError(502, "upstream_unavailable");
+    }
+    const headers = new Headers();
+    for (const name of PASSTHROUGH_HEADERS) {
+      const value = upstream.headers.get(name);
+      if (value !== null) headers.set(name, value);
+    }
+    headers.set("Cache-Control", "no-store");
+    return new Response(upstream.body, { status: upstream.status, headers });
   });
 }
