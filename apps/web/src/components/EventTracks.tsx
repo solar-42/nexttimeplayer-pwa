@@ -1,4 +1,4 @@
-import type { EventRecord, Track } from "@nexttimeplayer/shared";
+import { trackKeyOf, type EventRecord, type Track } from "@nexttimeplayer/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { audioCacheKey, cacheTrack, deleteTrack, listCached } from "../lib/audioCache";
 import { biliApi, isBilibiliUrl } from "../lib/bili";
@@ -14,6 +14,8 @@ type RowStatus =
 export function EventTracks({ event }: { event: EventRecord }) {
   const [tracks, setTracks] = useState<Track[] | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
+  // 解析失败回退到本地缓存时，列表完全来自缓存行：删除后该行没有可再播放的来源
+  const [cachedOnly, setCachedOnly] = useState(false);
   const [status, setStatus] = useState<Record<string, RowStatus>>({});
   const online = useOnline();
   const seqRef = useRef(0);
@@ -27,6 +29,7 @@ export function EventTracks({ event }: { event: EventRecord }) {
     const seq = ++seqRef.current;
     setTracks(null);
     setResolveError(null);
+    setCachedOnly(false);
     void (async () => {
       const settled = await Promise.allSettled(biliLinks.map((link) => biliApi.resolve(link.url)));
       if (seq !== seqRef.current) return;
@@ -37,6 +40,29 @@ export function EventTracks({ event }: { event: EventRecord }) {
         }
       });
       if (sources.length === 0) {
+        // resolve 依赖在线接口（离线必失败）；回退展示本地已缓存曲目，保住离线播放与按曲删除能力
+        const rows = await listCached(event.id).catch(() => []);
+        if (seq !== seqRef.current) return;
+        if (rows.length > 0) {
+          setResolveError("未能解析在线曲目，仅显示已缓存曲目");
+          setCachedOnly(true);
+          setTracks(
+            rows.map((row, index) => ({
+              trackKey: trackKeyOf(row.bvid, row.cid),
+              bvid: row.bvid,
+              cid: row.cid,
+              page: index + 1,
+              title: row.title,
+              durationSeconds: 0,
+              eventId: event.id,
+              sourceIndex: 0,
+              sourceLabel: "离线缓存",
+              sourceUrl: "",
+              setlistMatch: null,
+            })),
+          );
+          return;
+        }
         setResolveError("视频信息解析失败，暂时无法缓存");
         setTracks([]);
         return;
@@ -48,14 +74,16 @@ export function EventTracks({ event }: { event: EventRecord }) {
   useEffect(() => {
     if (tracks === null || tracks.length === 0) return;
     let cancelled = false;
-    void listCached(event.id).then((rows) => {
-      if (cancelled) return;
-      setStatus((prev) => {
-        const next = { ...prev };
-        for (const row of rows) next[row.key] = { kind: "cached" };
-        return next;
-      });
-    });
+    void listCached(event.id)
+      .then((rows) => {
+        if (cancelled) return;
+        setStatus((prev) => {
+          const next = { ...prev };
+          for (const row of rows) next[row.key] = { kind: "cached" };
+          return next;
+        });
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -80,8 +108,12 @@ export function EventTracks({ event }: { event: EventRecord }) {
 
   const removeOne = async (track: Track) => {
     const key = audioCacheKey(track.bvid, track.cid);
-    await deleteTrack(key);
+    await deleteTrack(key).catch(() => undefined);
     setStatus((prev) => ({ ...prev, [key]: { kind: "absent" } }));
+    if (cachedOnly) {
+      // 离线回退列表只有缓存行：删除后该行无从再播，直接从可见列表移除
+      setTracks((prev) => prev?.filter((item) => item.trackKey !== track.trackKey) ?? null);
+    }
   };
 
   const cacheAll = async () => {
@@ -112,12 +144,14 @@ export function EventTracks({ event }: { event: EventRecord }) {
       </div>
       {tracks === null ? (
         <p className="text-sm text-ink-2">正在解析视频信息…</p>
-      ) : resolveError !== null ? (
-        <p className="text-sm text-ink-2">{resolveError}</p>
-      ) : tracks.length === 0 ? (
-        <p className="text-sm text-ink-2">没有可缓存的曲目</p>
       ) : (
-        <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+        <>
+          {resolveError !== null ? <p className="mb-2 text-sm text-ink-2">{resolveError}</p> : null}
+          {tracks.length === 0 ? (
+            // 解析失败且无缓存时错误提示已在上方，不再重复「没有可缓存的曲目」
+            resolveError === null ? <p className="text-sm text-ink-2">没有可缓存的曲目</p> : null
+          ) : (
+            <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
           {tracks.map((track) => {
             const key = audioCacheKey(track.bvid, track.cid);
             const row = status[key] ?? { kind: "absent" as const };
@@ -156,7 +190,9 @@ export function EventTracks({ event }: { event: EventRecord }) {
               </li>
             );
           })}
-        </ul>
+            </ul>
+          )}
+        </>
       )}
     </section>
   );

@@ -21,6 +21,13 @@ function audioResponse(bytes: number[]): Response {
   });
 }
 
+function audioResponseWithContentLength(bytes: number[], contentLength: string): Response {
+  return new Response(new Blob([new Uint8Array(bytes)]), {
+    status: 200,
+    headers: { "content-type": "audio/mp4", "content-length": contentLength },
+  });
+}
+
 beforeEach(async () => {
   await db.audioCache.clear();
   const names = await caches.keys();
@@ -96,5 +103,33 @@ describe("audioCache", () => {
     expect(deleted).toBe(1);
     expect((await listCached()).map((row) => row.title)).toEqual(["mid", "new"]);
     expect(await totalCachedBytes()).toBe(1200);
+  });
+
+  it("falls back to the received byte count when content-length is not a finite number", async () => {
+    const cases: Array<[string, string]> = [
+      ["abc", "3"],
+      ["Infinity", "4"],
+    ];
+    for (const [header, cid] of cases) {
+      const fetchImpl = vi.fn<typeof fetch>(async () => audioResponseWithContentLength([1, 2, 3, 4], header));
+      const meta = await cacheTrack({ ...track, cid }, { fetchImpl });
+      expect(meta.bytes).toBe(4);
+      expect((await getCachedMeta(track.bvid, cid))?.bytes).toBe(4);
+    }
+  });
+
+  it("ignores non-finite byte rows when totalling and cleaning up the cache", async () => {
+    await db.audioCache.bulkPut([
+      { key: audioCacheKey("BV1", "1"), bvid: "BV1", cid: "1", title: "nan", eventId: "evt-1", bytes: Number.NaN, cachedAt: 100 },
+      { key: audioCacheKey("BV1", "2"), bvid: "BV1", cid: "2", title: "inf", eventId: "evt-1", bytes: Number.POSITIVE_INFINITY, cachedAt: 150 },
+      { key: audioCacheKey("BV1", "3"), bvid: "BV1", cid: "3", title: "mid", eventId: "evt-1", bytes: 600, cachedAt: 200 },
+      { key: audioCacheKey("BV1", "4"), bvid: "BV1", cid: "4", title: "new", eventId: "evt-1", bytes: 600, cachedAt: 300 },
+    ]);
+    // 非有限字节按 0 计，坏行不得让总量变 NaN/Infinity
+    expect(await totalCachedBytes()).toBe(1200);
+    // 清理只删到配额为止：坏行（按 0 计）先删，之后的 mid 删完即停，最新的行必须保留
+    const deleted = await cleanupOldest(700);
+    expect(deleted).toBe(3);
+    expect((await listCached()).map((row) => row.title)).toEqual(["new"]);
   });
 });

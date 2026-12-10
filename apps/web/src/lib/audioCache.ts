@@ -43,7 +43,10 @@ async function runCache(track: CacheableTrack, key: string, options: CacheTrackO
   const res = await fetchImpl(url, { signal: options.signal });
   if (!res.ok || res.body === null) throw new Error(`cache fetch -> HTTP ${res.status}`);
   const totalHeader = res.headers.get("content-length");
-  const totalBytes = totalHeader === null ? null : Number(totalHeader);
+  // 上游头不可信：非数字/Infinity/非正值一律视为未知，字节数以实际读到的为准，
+  // 否则 NaN/Infinity 会污染容量预算并让 LRU 清空全部缓存
+  const parsed = totalHeader === null ? null : Number(totalHeader);
+  const totalBytes = parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   const cache = await caches.open(AUDIO_CACHE_NAME);
   const putDone = cache.put(key, res.clone());
   let received = 0;
@@ -113,18 +116,20 @@ export async function listCached(eventId?: string): Promise<AudioCacheMeta[]> {
 
 export async function totalCachedBytes(): Promise<number> {
   const rows = await db.audioCache.toCollection().toArray();
-  return rows.reduce((sum, row) => sum + row.bytes, 0);
+  return rows.reduce((sum, row) => sum + (Number.isFinite(row.bytes) ? row.bytes : 0), 0);
 }
 
 export async function cleanupOldest(limitBytes: number = CACHE_CAP_BYTES): Promise<number> {
   let total = await totalCachedBytes();
+  // 防御历史坏数据/溢出：总量非有限时无法做预算比较，直接放弃本次清理而不是清空全部
+  if (!Number.isFinite(total)) return 0;
   if (total <= limitBytes) return 0;
   const rows = await db.audioCache.toCollection().sortBy("cachedAt");
   let deleted = 0;
   for (const row of rows) {
     if (total <= limitBytes) break;
     await deleteTrack(row.key);
-    total -= row.bytes;
+    total -= Number.isFinite(row.bytes) ? row.bytes : 0;
     deleted += 1;
   }
   return deleted;

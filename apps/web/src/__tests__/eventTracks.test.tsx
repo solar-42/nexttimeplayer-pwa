@@ -3,7 +3,8 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EventTracks } from "../components/EventTracks";
-import { audioCacheKey, cacheTrack } from "../lib/audioCache";
+import { audioCacheKey, cacheTrack, deleteTrack } from "../lib/audioCache";
+import { biliApi } from "../lib/bili";
 import { db } from "../lib/db";
 
 vi.mock("../lib/bili", () => {
@@ -109,5 +110,37 @@ describe("EventTracks", () => {
     render(<EventTracks event={event} />);
     expect(await screen.findAllByText("需联网")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "整场缓存" })).toBeDisabled();
+  });
+
+  it("falls back to cached rows when resolving fails offline and deletes them offline", async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    vi.mocked(biliApi.resolve).mockRejectedValueOnce(new Error("resolve -> offline"));
+    const key = audioCacheKey("BV1Md4y1T7VW", "111");
+    await db.audioCache.put({
+      key,
+      bvid: "BV1Md4y1T7VW",
+      cid: "111",
+      title: "云烟成雨",
+      eventId: event.id,
+      bytes: 10,
+      cachedAt: 1,
+    });
+    const user = userEvent.setup();
+    render(<EventTracks event={event} />);
+    expect(await screen.findByText("未能解析在线曲目，仅显示已缓存曲目")).toBeInTheDocument();
+    // 已缓存曲目仍可见、可删除（离线回退列表完全来自本地缓存）
+    expect(await screen.findByText("云烟成雨")).toBeInTheDocument();
+    expect(await screen.findByText("已缓存")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "删除" }));
+    await waitFor(() => expect(vi.mocked(deleteTrack)).toHaveBeenCalledWith(key));
+    await waitFor(() => expect(screen.queryByText("云烟成雨")).not.toBeInTheDocument());
+  });
+
+  it("keeps the resolve error message when nothing is cached offline", async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    vi.mocked(biliApi.resolve).mockRejectedValueOnce(new Error("resolve -> offline"));
+    render(<EventTracks event={event} />);
+    expect(await screen.findByText("视频信息解析失败，暂时无法缓存")).toBeInTheDocument();
+    expect(screen.queryByText("未能解析在线曲目，仅显示已缓存曲目")).not.toBeInTheDocument();
   });
 });

@@ -1,6 +1,6 @@
 import type { BiliResolveResponse, EventRecord } from "@nexttimeplayer/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cacheTrack, getCachedMeta } from "../lib/audioCache";
+import { audioCacheKey, cacheTrack, getCachedMeta } from "../lib/audioCache";
 import { biliApi } from "../lib/bili";
 import { DEFAULT_SETTINGS, db } from "../lib/db";
 import { getPlayerAudio, PLAYER_TIMINGS, restoreQueueFromSession, usePlayerStore } from "../lib/playerStore";
@@ -25,11 +25,16 @@ vi.mock("../lib/bili", () => {
   };
 });
 
-vi.mock("../lib/audioCache", () => ({
-  audioCacheKey: (bvid: string, cid: string) => `https://offline.local/audio/${bvid}/${cid}`,
-  getCachedMeta: vi.fn(async () => undefined),
-  cacheTrack: vi.fn(async () => ({})),
-}));
+vi.mock("../lib/audioCache", async (importOriginal) => {
+  // listCached / audioCacheKey 走真实实现（冷启动回退要读 Dexie 播种行），
+  // 仅把网络/缓存写入相关的两个入口替换为可控 mock
+  const actual = await importOriginal<typeof import("../lib/audioCache")>();
+  return {
+    ...actual,
+    getCachedMeta: vi.fn(async () => undefined),
+    cacheTrack: vi.fn(async () => ({})),
+  };
+});
 
 const event: EventRecord = {
   schemaVersion: 1,
@@ -62,6 +67,7 @@ beforeEach(async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   usePlayerStore.getState().stop();
   await db.settings.clear();
+  await db.audioCache.clear();
   sessionStorage.clear();
   usePlayerStore.setState({
     eventId: null,
@@ -393,6 +399,51 @@ describe("并发播放与恢复桥接", () => {
 });
 
 describe("playerStore 离线缓存", () => {
+  it("falls back to the cached queue when resolve fails (offline cold start)", async () => {
+    vi.mocked(biliApi.resolve).mockRejectedValueOnce(new Error("resolve -> offline"));
+    const first = {
+      key: audioCacheKey("BV1Md4y1T7VW", "111"),
+      bvid: "BV1Md4y1T7VW",
+      cid: "111",
+      title: "云烟成雨",
+      eventId: event.id,
+      bytes: 10,
+      cachedAt: 1,
+    };
+    await db.audioCache.bulkPut([
+      first,
+      {
+        key: audioCacheKey("BV1Md4y1T7VW", "222"),
+        bvid: "BV1Md4y1T7VW",
+        cid: "222",
+        title: "秋酿",
+        eventId: event.id,
+        bytes: 10,
+        cachedAt: 2,
+      },
+    ]);
+    // 回退队列首选第一行；loadCurrent 走缓存命中路径，src 指向 offline.local 键
+    vi.mocked(getCachedMeta).mockResolvedValueOnce(first);
+    await usePlayerStore.getState().playEvent(event);
+    const state = usePlayerStore.getState();
+    expect(state.error).toBeNull();
+    expect(state.queue).toHaveLength(2);
+    expect(state.queue.map((t) => t.title)).toEqual(["云烟成雨", "秋酿"]);
+    expect(state.currentIndex).toBe(0);
+    expect(state.queue[0]?.trackKey).toBe("BV1Md4y1T7VW:111");
+    await vi.waitFor(() =>
+      expect(getPlayerAudio().src).toContain("https://offline.local/audio/BV1Md4y1T7VW/111"),
+    );
+  });
+
+  it("keeps the resolve error when nothing is cached for the event", async () => {
+    vi.mocked(biliApi.resolve).mockRejectedValueOnce(new Error("resolve -> offline"));
+    await usePlayerStore.getState().playEvent(event);
+    const state = usePlayerStore.getState();
+    expect(state.queue).toHaveLength(0);
+    expect(state.error).toContain("解析失败");
+  });
+
   it("plays from the offline cache key when the track is cached", async () => {
     vi.mocked(getCachedMeta).mockResolvedValueOnce({
       key: "https://offline.local/audio/BV1Md4y1T7VW/222",

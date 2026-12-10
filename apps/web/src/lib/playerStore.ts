@@ -1,6 +1,6 @@
-import type { EventRecord, Track } from "@nexttimeplayer/shared";
+import { trackKeyOf, type EventRecord, type Track } from "@nexttimeplayer/shared";
 import { create } from "zustand";
-import { audioCacheKey, cacheTrack, getCachedMeta } from "./audioCache";
+import { audioCacheKey, cacheTrack, getCachedMeta, listCached } from "./audioCache";
 import { biliApi, isBilibiliUrl } from "./bili";
 import { coverDataUrl } from "./cover";
 import { getSettings, type SettingRow } from "./db";
@@ -83,6 +83,30 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // resolve 期间若有更新的 playEvent 或 stop()/loadCurrent 递增过代际，本次结果已过期
     if (token !== loadToken) return;
     if (sources.length === 0) {
+      // resolve 依赖在线接口且服务端 no-store、SW 也不缓存 /api，离线冷启动必失败；
+      // 此时回退到本地已缓存曲目（行序按 cachedAt，整场缓存时即队列顺序），保住飞行模式下整场播放
+      const cachedRows = await listCached(event.id).catch(() => []);
+      // 缓存读取同样是 await，期间可能有新的 playEvent/stop 推进代际
+      if (token !== loadToken) return;
+      if (cachedRows.length > 0) {
+        const queue: Track[] = cachedRows.map((row, index) => ({
+          trackKey: trackKeyOf(row.bvid, row.cid),
+          bvid: row.bvid,
+          cid: row.cid,
+          page: index + 1,
+          title: row.title,
+          durationSeconds: 0,
+          eventId: event.id,
+          sourceIndex: 0,
+          sourceLabel: "离线缓存",
+          sourceUrl: biliUrl ?? "",
+          setlistMatch: null,
+        }));
+        set({ queue, currentIndex: 0, error: null });
+        persistSnapshot();
+        void loadCurrent();
+        return;
+      }
       set({ loading: false, error: "视频信息解析失败，请稍后重试" });
       return;
     }
