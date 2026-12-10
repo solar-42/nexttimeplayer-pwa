@@ -7,9 +7,12 @@ import {
 } from "@nexttimeplayer/shared";
 import { Hono } from "hono";
 import { mountBiliRoutes } from "./bili";
+import type { AppBindings } from "./env";
+import { mountGhRoutes } from "./gh";
 
 export interface ApiDeps {
   fetchUpstream?: typeof fetch;
+  now?: () => number;
 }
 
 const SHA_RE = /^[0-9a-f]{64}$/;
@@ -70,9 +73,9 @@ async function serveAsset(
   return response;
 }
 
-export function createApiApp(deps: ApiDeps = {}): Hono {
+export function createApiApp(deps: ApiDeps = {}): Hono<AppBindings> {
   const fetchUpstream = deps.fetchUpstream ?? fetch;
-  const app = new Hono();
+  const app = new Hono<AppBindings>();
 
   app.use("/api/*", async (c, next) => {
     await next();
@@ -80,6 +83,7 @@ export function createApiApp(deps: ApiDeps = {}): Hono {
   });
 
   mountBiliRoutes(app, { fetchUpstream });
+  mountGhRoutes(app, { fetchUpstream, now: deps.now });
 
   const waitUntilFor = (c: { executionCtx?: { waitUntil?: (p: Promise<unknown>) => void } }) =>
     (p: Promise<unknown>) => {
