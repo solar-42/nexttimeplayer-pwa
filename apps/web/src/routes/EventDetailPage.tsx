@@ -1,18 +1,24 @@
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { EmptyState } from "../components/EmptyState";
 import { LinkList } from "../components/LinkList";
 import { SetlistPanel } from "../components/SetlistPanel";
+import { isBilibiliUrl } from "../lib/bili";
 import { useCatalogStore } from "../lib/catalogStore";
 import { formatEventDate, performanceTypeLabel } from "../lib/format";
+import { usePlayerStore } from "../lib/playerStore";
 
 export function EventDetailPage() {
   const { id } = useParams();
   const event = useCatalogStore((s) => (id ? s.events.find((e) => e.id === id) : undefined));
+  const playEvent = usePlayerStore((s) => s.playEvent);
+  const playerLoading = usePlayerStore((s) => s.loading);
+  const navigate = useNavigate();
 
   if (!event) {
     return <EmptyState title="未找到该演出" hint="可能已合并或移除，请从列表重新进入" />;
   }
   const { data } = event;
+  const hasBiliVideo = data.links.some((link) => isBilibiliUrl(link.url));
   return (
     <article className="space-y-6">
       <header className="space-y-2">
@@ -34,7 +40,22 @@ export function EventDetailPage() {
         <SetlistPanel entries={data.setlist} status={data.setlistStatus} />
       </section>
       <section>
-        <h2 className="mb-2 font-serif-cn text-lg font-bold">现场视频</h2>
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <h2 className="font-serif-cn text-lg font-bold">现场视频</h2>
+          {hasBiliVideo ? (
+            <button
+              type="button"
+              disabled={playerLoading}
+              onClick={() => {
+                void playEvent(event);
+                navigate("/player");
+              }}
+              className="rounded-full bg-accent px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+            >
+              播放整场
+            </button>
+          ) : null}
+        </div>
         <LinkList links={data.links} />
       </section>
       <p className="text-xs text-ink-2">

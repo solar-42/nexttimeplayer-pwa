@@ -1,14 +1,34 @@
-import type { Track } from "@nexttimeplayer/shared";
+import type { PublicRecord, Track } from "@nexttimeplayer/shared";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../app/App";
+import { biliApi } from "../lib/bili";
+import { useCatalogStore } from "../lib/catalogStore";
+import { db } from "../lib/db";
 import { usePlayerStore } from "../lib/playerStore";
 
 vi.mock("../lib/sync", () => ({
   syncNow: vi.fn(async () => ({ status: "throttled", releaseVersion: null })),
 }));
+
+vi.mock("../lib/bili", () => {
+  const fixture = {
+    bvid: "BV1Md4y1T7VW",
+    title: "长春站巡演全场",
+    desc: "秋酿 云烟成雨",
+    duration: 3600,
+    pages: [{ cid: "333", page: 1, part: "", duration: 3600 }],
+  };
+  return {
+    isBilibiliUrl: (url: string) => /bilibili\.com|b23\.tv/.test(url),
+    biliApi: {
+      resolve: vi.fn(async () => fixture),
+      streamUrl: (bvid: string, cid: string, q: string) => `/api/bili/stream?bvid=${bvid}&cid=${cid}&q=${q}`,
+    },
+  };
+});
 
 const trackA: Track = {
   trackKey: "BV1Md4y1T7VW:111",
@@ -32,11 +52,43 @@ const trackB: Track = {
   setlistMatch: { entryId: "5b2f1f7e-9a7e-4cbd-8f5a-2c9f0d1a3b4c", position: 2, songTitle: "云烟成雨", isAlternate: false },
 };
 
-beforeEach(() => {
+const eventId = "22222222-2222-4222-8222-222222222222";
+const catalogRecord: PublicRecord = {
+  schemaVersion: 1,
+  id: eventId,
+  kind: "event",
+  revision: 5,
+  updatedAt: "2026-11-30T00:00:00.000Z",
+  sources: [],
+  data: {
+    title: "长春站巡演",
+    artistIds: [],
+    performanceType: "concert",
+    originalType: "巡演",
+    status: "unknown",
+    time: { date: "2022-07-29" },
+    location: { mode: "physical", city: "长春", region: "吉林", venue: "GIGO", address: null },
+    setlistStatus: "partial",
+    setlist: [
+      { id: "49307814-94f9-5696-b157-decd1cfc3a2e", position: 1, section: "main", parts: [{ title: "秋酿" }] },
+    ],
+    links: [{ label: "长春站全场", url: "https://www.bilibili.com/video/BV1Md4y1T7VW/", kind: "video" }],
+  },
+};
+
+beforeEach(async () => {
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   sessionStorage.clear();
+  await db.records.clear();
+  await db.syncMeta.clear();
+  await db.records.put(catalogRecord);
+  useCatalogStore.setState({
+    ready: false,
+    events: [],
+    sync: { releaseVersion: null, lastSyncedAt: null, error: null, running: false },
+  });
   usePlayerStore.setState({
     eventId: trackA.eventId,
     eventTitle: "长春站巡演",
@@ -96,5 +148,27 @@ describe("PlayerPage", () => {
     expect(await screen.findByText(/播放失败：/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "重试" }));
     expect(usePlayerStore.getState().error).toBeNull();
+  });
+});
+
+describe("EventDetailPage 播放入口", () => {
+  it("starts the whole event playback and navigates to the player", async () => {
+    const user = userEvent.setup();
+    renderAt(`/events/${eventId}`);
+    await user.click(await screen.findByRole("button", { name: "播放整场" }));
+    expect(await screen.findByText("播放队列")).toBeInTheDocument();
+    expect(biliApi.resolve).toHaveBeenCalledWith("https://www.bilibili.com/video/BV1Md4y1T7VW/");
+    expect((await screen.findAllByText("长春站巡演全场")).length).toBeGreaterThan(0);
+  });
+
+  it("hides the button when the event has no bilibili links", async () => {
+    await db.records.put({
+      ...catalogRecord,
+      id: "33333333-3333-4333-8333-333333333333",
+      data: { ...catalogRecord.data, links: [] },
+    });
+    renderAt("/events/33333333-3333-4333-8333-333333333333");
+    expect(await screen.findByText("长春站巡演")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "播放整场" })).toBeNull();
   });
 });
