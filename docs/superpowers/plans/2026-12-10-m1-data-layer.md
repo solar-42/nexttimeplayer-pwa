@@ -568,7 +568,7 @@ cd "/Users/chenbin/Documents/个人项目/NextTimePlayer"
 mkdir -p packages/sync/src/__tests__/fixtures
 cd packages/sync/src/__tests__/fixtures
 curl -fsSL -o snapshot.ndjson.gz "https://github.com/solar-42/fddm/releases/download/catalog-r5/snapshot.ndjson.gz"
-cp ../../../shared/src/__tests__/fixtures/manifest.json ./manifest.json
+cp ../../../../shared/src/__tests__/fixtures/manifest.json ./manifest.json
 shasum -a 256 snapshot.ndjson.gz
 # 期望 1cbbe746c48e0aedb9ff1e7bb9615af2d79bf279c6436aaab37562b16a21e7bc；不一致则中止
 ```
@@ -1040,6 +1040,21 @@ describe("catalog mirror", () => {
     expect((await app.request("/api/catalog/snapshot?sha256=xyz")).status).toBe(400);
     expect((await app.request("/api/catalog/delta?from=0")).status).toBe(400);
   });
+
+  it("maps non-JSON upstream bodies to 502", async () => {
+    const app = createApiApp({
+      fetchUpstream: makeFetch({
+        "latest.json": () => new Response("not json"),
+        "manifest.json": () => new Response("not json"),
+      }),
+    });
+    const latest = await app.request("/api/catalog/latest");
+    expect(latest.status).toBe(502);
+    expect(((await latest.json()) as { error: string }).error).toBe("invalid_channel");
+    const manifest = await app.request("/api/catalog/manifest");
+    expect(manifest.status).toBe(502);
+    expect(((await manifest.json()) as { error: string }).error).toBe("invalid_manifest");
+  });
 });
 ```
 
@@ -1099,7 +1114,7 @@ async function serveAsset(
   );
   if (cache) {
     const hit = await cache.match(cacheKey);
-    if (hit) return hit;
+    if (hit) return new Response(hit.body, hit);
   }
   let upstream: Response;
   try {
@@ -1149,16 +1164,26 @@ export function createApiApp(deps: ApiDeps = {}): Hono {
   app.get("/api/catalog/latest", async (c) => {
     const response = await serveAsset(fetchUpstream, RELEASE_LATEST_URL, null, false, waitUntilFor(c));
     if (!response.ok) return response;
-    const parsed = channelSchema.safeParse(await response.clone().json());
-    if (!parsed.success) return Response.json({ error: "invalid_channel" }, { status: 502 });
+    let valid: boolean;
+    try {
+      valid = channelSchema.safeParse(await response.clone().json()).success;
+    } catch {
+      valid = false;
+    }
+    if (!valid) return Response.json({ error: "invalid_channel" }, { status: 502 });
     return response;
   });
 
   app.get("/api/catalog/manifest", async (c) => {
     const response = await serveAsset(fetchUpstream, `${RELEASE_ASSET_BASE}manifest.json`, null, false, waitUntilFor(c));
     if (!response.ok) return response;
-    const parsed = manifestSchema.safeParse(await response.clone().json());
-    if (!parsed.success) return Response.json({ error: "invalid_manifest" }, { status: 502 });
+    let valid: boolean;
+    try {
+      valid = manifestSchema.safeParse(await response.clone().json()).success;
+    } catch {
+      valid = false;
+    }
+    if (!valid) return Response.json({ error: "invalid_manifest" }, { status: 502 });
     return response;
   });
 
