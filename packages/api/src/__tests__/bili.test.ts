@@ -332,6 +332,23 @@ describe("bili subtitle proxy", () => {
     expect(headers.Cookie).toBeUndefined();
   });
 
+  it("忽略入站 X-Bili-Cookie，不向上游转发 Cookie", async () => {
+    const { fetch: upstream, calls } = routedFetch([
+      { match: (url) => url.startsWith("https://i0.hdslb.com/"), handle: () => new Response(subtitleJson) },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const src = encodeURIComponent("https://i0.hdslb.com/bfs/subtitle/a.json");
+    const res = await app.request(`/api/bili/subtitle?src=${src}`, {
+      headers: { "X-Bili-Cookie": "SESSDATA=leak" },
+    });
+    expect(res.status).toBe(200);
+    const upstreamCall = calls.find((c) => c.url.startsWith("https://i0.hdslb.com/"));
+    const headers = upstreamCall?.init?.headers as Record<string, string>;
+    expect(headers.Cookie).toBeUndefined();
+    expect(headers["X-Bili-Cookie"]).toBeUndefined();
+    expect(headers.Referer).toBe("https://www.bilibili.com/");
+  });
+
   it("rejects missing src, bad urls and non-whitelisted hosts", async () => {
     const { fetch: upstream } = routedFetch([]);
     const app = createApiApp({ fetchUpstream: upstream });
