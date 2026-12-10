@@ -1,7 +1,11 @@
 import {
   BVID_RE,
   biliResolveResponseSchema,
+  biliSubtitleBodySchema,
+  biliSubtitlesResponseSchema,
   type BiliResolveResponse,
+  type BiliSubtitleBody,
+  type BiliSubtitlesResponse,
 } from "@nexttimeplayer/shared";
 
 const RESOLVE_TIMEOUT_MS = 10_000;
@@ -28,6 +32,26 @@ export const biliApi = {
     });
     if (!res.ok) throw new Error(`resolve -> HTTP ${res.status}`);
     return biliResolveResponseSchema.parse(await res.json());
+  },
+
+  async subtitles(bvid: string, cid: string, cookie: string | null): Promise<BiliSubtitlesResponse> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (cookie !== null && cookie !== "") headers["X-Bili-Cookie"] = cookie;
+    const res = await fetch(
+      `/api/bili/subtitles?bvid=${encodeURIComponent(bvid)}&cid=${encodeURIComponent(cid)}`,
+      { headers, signal: AbortSignal.timeout(RESOLVE_TIMEOUT_MS) },
+    );
+    if (!res.ok) throw new Error(`subtitles -> HTTP ${res.status}`);
+    return biliSubtitlesResponseSchema.parse(await res.json());
+  },
+
+  async subtitle(src: string): Promise<BiliSubtitleBody> {
+    const res = await fetch(`/api/bili/subtitle?src=${encodeURIComponent(src)}`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(RESOLVE_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`subtitle -> HTTP ${res.status}`);
+    return biliSubtitleBodySchema.parse(await res.json());
   },
 
   streamUrl(bvid: string, cid: string, q: "high" | "low"): string {

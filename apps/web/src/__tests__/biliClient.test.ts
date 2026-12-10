@@ -65,3 +65,33 @@ describe("biliApi.streamUrl", () => {
     );
   });
 });
+
+describe("biliApi.subtitles / subtitle", () => {
+  it("sends the cookie header only when a cookie is configured", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ subtitles: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await biliApi.subtitles("BV1Md4y1T7VW", "111", null);
+    expect((fetchMock.mock.calls[0]?.[1] as RequestInit).headers).toEqual({ Accept: "application/json" });
+    await biliApi.subtitles("BV1Md4y1T7VW", "111", "SESSDATA=abc");
+    expect((fetchMock.mock.calls[1]?.[1] as RequestInit).headers).toMatchObject({ "X-Bili-Cookie": "SESSDATA=abc" });
+    await biliApi.subtitles("BV1Md4y1T7VW", "111", "");
+    expect((fetchMock.mock.calls[2]?.[1] as RequestInit).headers).toEqual({ Accept: "application/json" });
+  });
+
+  it("throws on non-ok subtitle-list responses", async () => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => new Response("boom", { status: 502 })));
+    await expect(biliApi.subtitles("BV1Md4y1T7VW", "111", null)).rejects.toThrow("HTTP 502");
+  });
+
+  it("encodes the subtitle src and parses the body", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      Response.json({ body: [{ from: 0, to: 1, content: "词" }] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const body = await biliApi.subtitle("https://i0.hdslb.com/bfs/subtitle/a.json");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `/api/bili/subtitle?src=${encodeURIComponent("https://i0.hdslb.com/bfs/subtitle/a.json")}`,
+    );
+    expect(body.body[0]?.content).toBe("词");
+  });
+});
