@@ -26,10 +26,13 @@ export function LyricsPanel({ track }: { track: Track }) {
   const events = useCatalogStore((s) => s.events);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const liveRef = useRef({ at: 0, text: "" });
+  const seqRef = useRef(0);
   const [liveText, setLiveText] = useState("");
 
   useEffect(() => {
     let cancelled = false;
+    // 切换轨道即递增代际：作废仍在途的手动刷新/切轨请求
+    seqRef.current += 1;
     setResult(null);
     setLoading(true);
     void (async () => {
@@ -46,8 +49,11 @@ export function LyricsPanel({ track }: { track: Track }) {
   }, [track.bvid, track.cid]);
 
   const fetchLyrics = async (options: { lan?: string; force?: boolean }) => {
+    // 入口即递增代际，镜像 playerStore 的 loadToken 约定：只有最后发起的那次请求可写回状态
+    const seq = ++seqRef.current;
     setLoading(true);
     const settings = await getSettings().catch(() => null);
+    if (seq !== seqRef.current) return;
     const next = await loadLyrics({
       bvid: track.bvid,
       cid: track.cid,
@@ -55,6 +61,7 @@ export function LyricsPanel({ track }: { track: Track }) {
       lan: options.lan,
       force: options.force ?? false,
     });
+    if (seq !== seqRef.current) return;
     setResult(next);
     setLoading(false);
   };
@@ -129,7 +136,7 @@ export function LyricsPanel({ track }: { track: Track }) {
               type="button"
               aria-current={index === activeIndex ? "true" : undefined}
               onClick={() => seek(line.from)}
-              className={`block w-full px-4 py-1.5 text-sm ${
+              className={`block min-h-11 w-full px-4 py-1.5 text-sm ${
                 index === activeIndex ? "font-medium text-accent" : "text-ink-2"
               }`}
             >

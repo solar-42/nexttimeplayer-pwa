@@ -1,5 +1,5 @@
 import type { EventRecord, Track } from "@nexttimeplayer/shared";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LyricsPanel } from "../components/LyricsPanel";
@@ -126,6 +126,52 @@ describe("LyricsPanel", () => {
     await screen.findByText("第一句");
     await user.click(screen.getByRole("button", { name: "刷新字幕" }));
     await vi.waitFor(() => expect(vi.mocked(biliApi.subtitle)).toHaveBeenCalledTimes(2));
+  });
+
+  it("ignores a stale subtitle response that settles after the track changes", async () => {
+    const user = userEvent.setup();
+    // 缓存写入同步结算，使陈旧请求的整条链路只剩微任务，可在 act 内确定性冲刷
+    const putSpy = vi.spyOn(db.lyricsCache, "put").mockResolvedValue(`${trackA.bvid}:${trackA.cid}:ai-zh`);
+    const stale: { resolve: ((value: Awaited<ReturnType<typeof biliApi.subtitle>>) => void) | null } = {
+      resolve: null,
+    };
+    vi.mocked(biliApi.subtitle)
+      .mockResolvedValueOnce({
+        body: [
+          { from: 0, to: 3, content: "第一句" },
+          { from: 3, to: 6, content: "第二句" },
+        ],
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            stale.resolve = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ body: [{ from: 0, to: 5, content: "B句" }] });
+    try {
+      const view = render(<LyricsPanel track={trackA} />);
+      await screen.findByText("第一句");
+      await user.click(screen.getByRole("button", { name: "刷新字幕" }));
+      await vi.waitFor(() => expect(vi.mocked(biliApi.subtitle)).toHaveBeenCalledTimes(2));
+      view.rerender(<LyricsPanel track={trackB} />);
+      expect(await screen.findByText("B句")).toBeInTheDocument();
+      if (stale.resolve === null) throw new Error("刷新请求未挂起");
+      const resolveStale = stale.resolve;
+      await act(async () => {
+        resolveStale({ body: [{ from: 0, to: 4, content: "旧句" }] });
+      });
+      expect(screen.queryByText("旧句")).not.toBeInTheDocument();
+      expect(screen.getByText("B句")).toBeInTheDocument();
+    } finally {
+      putSpy.mockRestore();
+    }
+  });
+
+  it("keeps lyric line buttons at the 44px touch target", async () => {
+    render(<LyricsPanel track={trackA} />);
+    const line = await screen.findByText("第一句");
+    expect(line.className).toContain("min-h-11");
   });
 
   it("remembers a manual subtitle track choice", async () => {
