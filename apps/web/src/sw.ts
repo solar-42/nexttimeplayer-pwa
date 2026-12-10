@@ -89,6 +89,15 @@ async function networkFirstNavigation(request: Request): Promise<Response> {
   }
 }
 
+async function cacheFirstShell(request: Request): Promise<Response> {
+  const cache = await caches.open(PRECACHE);
+  const cached = await cache.match(request);
+  if (cached !== undefined) {
+    return cached;
+  }
+  return fetch(request);
+}
+
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.hostname === AUDIO_HOST && url.pathname.startsWith(AUDIO_PATH)) {
@@ -97,5 +106,9 @@ self.addEventListener("fetch", (event) => {
   }
   if (event.request.mode === "navigate") {
     event.respondWith(networkFirstNavigation(event.request));
+    return;
+  }
+  if (event.request.method === "GET" && url.origin === self.location.origin) {
+    event.respondWith(cacheFirstShell(event.request));
   }
 });
