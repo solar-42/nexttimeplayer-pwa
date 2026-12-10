@@ -1,6 +1,6 @@
 import type { BiliSubtitleTrack } from "@nexttimeplayer/shared";
 import { biliApi } from "./bili";
-import { db } from "./db";
+import { db, type LyricsCacheRow } from "./db";
 
 export interface LyricLine {
   from: number;
@@ -69,6 +69,23 @@ export interface LoadLyricsInput {
   force?: boolean;
 }
 
+// 列表请求失联（离线/502）时的最后兜底：按 key 前缀扫描本视频已缓存的字幕行。
+// 优先命中用户显式偏好的轨道，否则取最近一次拉取的行。自动选中的轨道不写回偏好。
+async function pickCachedRow(bvid: string, cid: string, preferredLan: string | null): Promise<LyricsCacheRow | null> {
+  const rows = await db.lyricsCache
+    .where("key")
+    .startsWith(`${bvid}:${cid}:`)
+    .toArray()
+    .catch(() => [] as LyricsCacheRow[]);
+  const [first, ...rest] = rows;
+  if (first === undefined) return null;
+  if (preferredLan !== null) {
+    const preferredRow = rows.find((row) => row.lan === preferredLan);
+    if (preferredRow !== undefined) return preferredRow;
+  }
+  return rest.reduce((best, row) => (row.fetchedAt > best.fetchedAt ? row : best), first);
+}
+
 export async function loadLyrics(input: LoadLyricsInput): Promise<LyricsResult> {
   const { bvid, cid, cookie } = input;
   const force = input.force ?? false;
@@ -83,6 +100,10 @@ export async function loadLyrics(input: LoadLyricsInput): Promise<LyricsResult> 
   try {
     tracks = (await biliApi.subtitles(bvid, cid, cookie)).subtitles;
   } catch {
+    const fallback = await pickCachedRow(bvid, cid, preferred);
+    if (fallback !== null) {
+      return { status: "ok", lan: fallback.lan, lines: fallback.body, tracks: [], source: "cache" };
+    }
     return { status: "none", reason: "error", tracks: [] };
   }
   const list = tracks.map((t) => ({ lan: t.lan, lanDoc: t.lanDoc }));

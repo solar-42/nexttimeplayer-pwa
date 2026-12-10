@@ -92,6 +92,77 @@ describe("loadLyrics", () => {
     expect(vi.mocked(biliApi.subtitle)).toHaveBeenCalledWith("https://i0.hdslb.com/zh-CN.json");
   });
 
+  it("falls back to lyricsCache when the subtitle list request throws", async () => {
+    await db.lyricsCache.put({
+      key: "BV1Md4y1T7VW:111:ai-zh",
+      bvid: "BV1Md4y1T7VW",
+      cid: "111",
+      lan: "ai-zh",
+      body: [{ from: 0, to: 1, content: "缓存句" }],
+      fetchedAt: Date.now(),
+    });
+    vi.mocked(biliApi.subtitles).mockRejectedValueOnce(new Error("subtitles -> HTTP 502"));
+    const result = await loadLyrics({ bvid: "BV1Md4y1T7VW", cid: "111", cookie: null });
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") throw new Error("unreachable");
+    expect(result.source).toBe("cache");
+    expect(result.lines[0]?.content).toBe("缓存句");
+    expect(result.tracks).toEqual([]);
+    // 自动选中的轨道不写入偏好，只有手动选择才记忆
+    expect(getPreferredLan("BV1Md4y1T7VW", "111")).toBeNull();
+  });
+
+  it("prefers the remembered lan over the newest row when falling back", async () => {
+    await db.lyricsCache.put({
+      key: "BV1Md4y1T7VW:111:zh-CN",
+      bvid: "BV1Md4y1T7VW",
+      cid: "111",
+      lan: "zh-CN",
+      body: [{ from: 0, to: 1, content: "中文句" }],
+      fetchedAt: 1000,
+    });
+    await db.lyricsCache.put({
+      key: "BV1Md4y1T7VW:111:ai-zh",
+      bvid: "BV1Md4y1T7VW",
+      cid: "111",
+      lan: "ai-zh",
+      body: [{ from: 0, to: 1, content: "AI句" }],
+      fetchedAt: 2000,
+    });
+    rememberPreferredLan("BV1Md4y1T7VW", "111", "zh-CN");
+    vi.mocked(biliApi.subtitles).mockRejectedValueOnce(new Error("subtitles -> HTTP 502"));
+    const result = await loadLyrics({ bvid: "BV1Md4y1T7VW", cid: "111", cookie: null, force: true });
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") throw new Error("unreachable");
+    expect(result.lan).toBe("zh-CN");
+    expect(result.lines[0]?.content).toBe("中文句");
+  });
+
+  it("picks the most recently fetched cached row when no preference exists", async () => {
+    await db.lyricsCache.put({
+      key: "BV1Md4y1T7VW:111:zh-CN",
+      bvid: "BV1Md4y1T7VW",
+      cid: "111",
+      lan: "zh-CN",
+      body: [{ from: 0, to: 1, content: "旧句" }],
+      fetchedAt: 1000,
+    });
+    await db.lyricsCache.put({
+      key: "BV1Md4y1T7VW:111:ai-zh",
+      bvid: "BV1Md4y1T7VW",
+      cid: "111",
+      lan: "ai-zh",
+      body: [{ from: 0, to: 1, content: "新句" }],
+      fetchedAt: 2000,
+    });
+    vi.mocked(biliApi.subtitles).mockRejectedValueOnce(new Error("subtitles -> HTTP 502"));
+    const result = await loadLyrics({ bvid: "BV1Md4y1T7VW", cid: "111", cookie: null });
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") throw new Error("unreachable");
+    expect(result.lan).toBe("ai-zh");
+    expect(result.lines[0]?.content).toBe("新句");
+  });
+
   it("distinguishes guest, possibly-expired-cookie and error states", async () => {
     vi.mocked(biliApi.subtitles).mockResolvedValueOnce({ subtitles: [] });
     const guest = await loadLyrics({ bvid: "BV1Md4y1T7VW", cid: "111", cookie: null });
