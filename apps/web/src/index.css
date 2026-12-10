@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-bg: var(--ntp-bg);
+  --color-surface: var(--ntp-surface);
+  --color-ink: var(--ntp-ink);
+  --color-ink-2: var(--ntp-ink-2);
+  --color-accent: var(--ntp-accent);
+  --color-line: var(--ntp-line);
+  --font-serif-cn: "Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", serif;
+}
+
+:root {
+  --ntp-bg: #faf8f5;
+  --ntp-surface: #ffffff;
+  --ntp-ink: #1c1917;
+  --ntp-ink-2: #57534e;
+  --ntp-accent: #d97706;
+  --ntp-line: #e7e5e4;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ntp-bg: #0b0b0f;
+    --ntp-surface: #16161c;
+    --ntp-ink: #f5f5f4;
+    --ntp-ink-2: #a8a29e;
+    --ntp-accent: #f59e0b;
+    --ntp-line: #26262e;
+  }
+}
+
+body {
+  @apply bg-bg text-ink;
+  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
