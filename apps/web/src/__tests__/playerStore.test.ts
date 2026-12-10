@@ -204,52 +204,80 @@ describe("播放降级与 Media Session", () => {
 });
 
 describe("并发播放与恢复桥接", () => {
+  const secondEvent: EventRecord = {
+    ...event,
+    id: "22222222-2222-4222-8222-222222222222",
+    data: {
+      ...event.data,
+      title: "第二场",
+      links: [{ label: "第二场全场", url: "https://www.bilibili.com/video/BV1xx411c7mD/", kind: "video" }],
+    },
+  };
+  const firstFixture: BiliResolveResponse = {
+    bvid: "BV1Md4y1T7VW",
+    title: "长春站巡演全场",
+    desc: "",
+    duration: 600,
+    pages: [
+      { cid: "111", page: 1, part: "云烟成雨", duration: 300 },
+      { cid: "222", page: 2, part: "秋酿", duration: 300 },
+    ],
+  };
+  const secondFixture: BiliResolveResponse = {
+    bvid: "BV1xx411c7mD",
+    title: "另一场",
+    desc: "",
+    duration: 100,
+    pages: [{ cid: "999", page: 1, part: "秋酿", duration: 100 }],
+  };
+
+  function deferred() {
+    let resolve!: (value: BiliResolveResponse) => void;
+    const promise = new Promise<BiliResolveResponse>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
   it("ignores a stale playEvent that resolves after a newer one", async () => {
-    const secondEvent: EventRecord = {
-      ...event,
-      id: "22222222-2222-4222-8222-222222222222",
-      data: {
-        ...event.data,
-        title: "第二场",
-        links: [{ label: "第二场全场", url: "https://www.bilibili.com/video/BV1xx411c7mD/", kind: "video" }],
-      },
-    };
-    const secondFixture: BiliResolveResponse = {
-      bvid: "BV1xx411c7mD",
-      title: "另一场",
-      desc: "",
-      duration: 100,
-      pages: [{ cid: "999", page: 1, part: "秋酿", duration: 100 }],
-    };
-    let resolveFirst!: (value: BiliResolveResponse) => void;
-    let resolveSecond!: (value: BiliResolveResponse) => void;
-    const firstDeferred = new Promise<BiliResolveResponse>((resolve) => {
-      resolveFirst = resolve;
-    });
-    const secondDeferred = new Promise<BiliResolveResponse>((resolve) => {
-      resolveSecond = resolve;
-    });
+    const firstDeferred = deferred();
+    const secondDeferred = deferred();
     // 第一次调用的 resolve 最后才结算，模拟旧请求晚到
     vi.mocked(biliApi.resolve)
-      .mockImplementationOnce(() => firstDeferred)
-      .mockImplementationOnce(() => secondDeferred);
+      .mockImplementationOnce(() => firstDeferred.promise)
+      .mockImplementationOnce(() => secondDeferred.promise);
 
     const first = usePlayerStore.getState().playEvent(event);
     const second = usePlayerStore.getState().playEvent(secondEvent);
     expect(biliApi.resolve).toHaveBeenCalledTimes(2);
-    resolveSecond(secondFixture);
+    secondDeferred.resolve(secondFixture);
     await second;
-    resolveFirst({
-      bvid: "BV1Md4y1T7VW",
-      title: "长春站巡演全场",
-      desc: "",
-      duration: 600,
-      pages: [
-        { cid: "111", page: 1, part: "云烟成雨", duration: 300 },
-        { cid: "222", page: 2, part: "秋酿", duration: 300 },
-      ],
-    });
+    firstDeferred.resolve(firstFixture);
     await first;
+
+    const state = usePlayerStore.getState();
+    expect(state.eventId).toBe(secondEvent.id);
+    expect(state.eventTitle).toBe("第二场");
+    expect(state.queue).toHaveLength(1);
+    expect(state.queue[0]?.cid).toBe("999");
+    await vi.waitFor(() => expect(getPlayerAudio().src).toContain("cid=999"));
+  });
+
+  it("keeps the newer playEvent when the older resolve settles first", async () => {
+    const firstDeferred = deferred();
+    const secondDeferred = deferred();
+    vi.mocked(biliApi.resolve)
+      .mockImplementationOnce(() => firstDeferred.promise)
+      .mockImplementationOnce(() => secondDeferred.promise);
+
+    const first = usePlayerStore.getState().playEvent(event);
+    const second = usePlayerStore.getState().playEvent(secondEvent);
+    expect(biliApi.resolve).toHaveBeenCalledTimes(2);
+    // 镜像顺序：旧请求先结算并尝试提交，新请求后结算——最终仍须是新事件（严格最后意图优先）
+    firstDeferred.resolve(firstFixture);
+    await first;
+    secondDeferred.resolve(secondFixture);
+    await second;
 
     const state = usePlayerStore.getState();
     expect(state.eventId).toBe(secondEvent.id);

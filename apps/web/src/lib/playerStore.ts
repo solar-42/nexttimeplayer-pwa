@@ -41,7 +41,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   error: null,
 
   async playEvent(event, sourceIndex) {
-    const token = loadToken;
+    // 入口即递增代际：无论两个请求的 resolve 以何种顺序结算，写回状态的都只有最后发起的那次
+    const token = ++loadToken;
     set({ loading: true, error: null });
     const biliLinks = event.data.links.filter((link) => isBilibiliUrl(link.url));
     const links = sourceIndex === undefined ? biliLinks : biliLinks.slice(sourceIndex, sourceIndex + 1);
@@ -56,7 +57,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         sources.push({ label: links[index]?.label ?? "", url: links[index]?.url ?? "", resolve: result.value });
       }
     });
-    // resolve 期间若有更新的 playEvent 或 stop() 提交过装载，本次结果已过期
+    // resolve 期间若有更新的 playEvent 或 stop()/loadCurrent 递增过代际，本次结果已过期
     if (token !== loadToken) return;
     if (sources.length === 0) {
       set({ loading: false, error: "视频信息解析失败，请稍后重试" });
