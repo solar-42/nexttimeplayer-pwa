@@ -3,6 +3,7 @@ import { EventCard } from "../components/EventCard";
 import { EmptyState } from "../components/EmptyState";
 import { SearchBox } from "../components/SearchBox";
 import { getSearchIndex, useCatalogStore } from "../lib/catalogStore";
+import { useOnline } from "../lib/network";
 import { searchEvents } from "../lib/search";
 
 export function HomePage() {
@@ -10,6 +11,7 @@ export function HomePage() {
   const ready = useCatalogStore((s) => s.ready);
   const sync = useCatalogStore((s) => s.sync);
   const [query, setQuery] = useState("");
+  const online = useOnline();
 
   const results = useMemo(() => {
     const fuse = getSearchIndex();
@@ -27,7 +29,9 @@ export function HomePage() {
       {!ready ? (
         <EmptyState title="正在加载资料库…" />
       ) : events.length === 0 ? (
-        sync.error ? (
+        !online ? (
+          <EmptyState title="需要联网完成资料同步" hint="首次使用需联网同步演出资料库；已缓存的音频仍可离线播放" />
+        ) : sync.error ? (
           <EmptyState title="资料库同步失败" hint={sync.error} />
         ) : (
           <EmptyState title="资料库为空" hint="请检查网络后到设置页手动更新" />
