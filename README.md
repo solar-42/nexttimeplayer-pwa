@@ -8,6 +8,8 @@
 
 M1 数据层已合入 main；M2 播放层已完成，待真机冒烟。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
 
+- ✅ M3 歌词层：Cookie 设置、字幕轨、歌词视图、降级（2026-12-10）
+
 ## 架构概览
 
 - `apps/web` — React 19 + Vite + TS + Tailwind 的 PWA（Cloudflare Pages 部署，`functions/` 提供同源 `/api/*`）
@@ -50,3 +52,14 @@ pnpm dev
 - [ ] 错误降级：断网或视频不可播时约 15–30 秒内出现提示，并可「在 B站 看原视频」
 - [ ] 刷新页面：播放队列恢复显示（MiniPlayer），但不自动续播
 - [ ] 手机浏览：MiniPlayer 不遮挡页面底部内容
+
+### M3 歌词冒烟（真实网络）
+
+- [ ] 设置页保存含 SESSDATA 的真实 Cookie → 播放多P视频 → 歌词出现并随播放高亮，点击行跳转
+- [ ] 字幕轨选择记忆：改选其他字幕轨后重进同一曲目，默认仍为该轨
+- [ ] 游客/清空 Cookie → 歌词区降级：分P列表 + 歌单摘要 + 轻提示「未获取到字幕」
+- [ ] Cookie 失效时提示「可能需要重新登录 B站 或该视频无字幕」
+- [ ] 「刷新字幕」强刷生效；DevTools → IndexedDB → lyricsCache 有缓存行
+- [ ] 断网重进已缓存曲目：歌词从缓存显示（标注「歌词（缓存）」）
+- [ ] 设置页开启屏幕常亮后，/player 播放期间屏幕不熄灭
+- 备注：`/api/bili/subtitles` 若 502，多为 WBI 风控/登录态问题（风险表 §14），换视频或稍后重试验证。
