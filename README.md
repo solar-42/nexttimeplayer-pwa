@@ -6,10 +6,10 @@
 
 ## 状态
 
-M1 数据层已合入 main；M2 播放层已完成，待真机冒烟。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
+M1 数据层已合入 main；M2 播放层、M3 歌词层、M4 离线/PWA 层与 M5 贡献层已完成，待真机冒烟。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
 
 - ✅ M3 歌词层：Cookie 设置、字幕轨、歌词视图、降级（2026-12-10）
-- ✅ M4 离线层：Service Worker 预缓存、断网浏览（2026-12-10）
+- ✅ M4 离线层：Service Worker 外壳与音频缓存、存储治理、PWA 更新提示（2026-12-11）
 - ✅ M5 贡献层：双通道路径（GitHub 署名 / 无账号 Worker 代提交）、详情页贡献面板、我的贡献（2026-12-11）
 
 ## 架构概览
@@ -77,7 +77,7 @@ pnpm dev
 5. 设置页「存储与离线」：显示已缓存首数/字节与浏览器可用空间 estimate；「删除该场缓存」后明细消失；构造超过 1 GB 缓存后出现软上限提示，「一键清理最久未听」按 `cachedAt` 最旧优先删除。
 6. 重新 build 部署后刷新页面 → 顶栏出现「有新版本，点击刷新」；点击后新 SW `skipWaiting` 并自动刷新。
 
-### M5 贡献冒烟（真实网络）
+## M5 贡献冒烟（真实网络）
 
 - [ ] 无账号通道：详情页修改城市 → 预览显示 diff → 勾选确认 → 提交成功出现 PR 链接；upstream 仓库出现标题 `资料修正：…` 的 PR，四段结构与「贡献者：…（未验证）」完整
 - [ ] 署名通道：Device Flow 登录后预览/提交 → PR 的 head 为用户 fork 分支；「我的贡献」出现该 PR；上游合并后点「刷新状态」→「已合并 · 等待发布」
