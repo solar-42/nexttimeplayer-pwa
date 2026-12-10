@@ -1,11 +1,13 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CACHE_CAP_BYTES, audioCacheKey } from "../lib/audioCache";
 import { db, DEFAULT_SETTINGS } from "../lib/db";
 import { SettingsPage } from "../routes/SettingsPage";
 
 beforeEach(async () => {
   await db.settings.clear();
+  await db.audioCache.clear();
 });
 
 describe("SettingsPage 歌词与隐私", () => {
@@ -46,5 +48,45 @@ describe("SettingsPage 歌词与隐私", () => {
     expect(screen.getByLabelText("B站 Cookie").className).toContain("min-h-11");
     const checkbox = screen.getByRole("checkbox", { name: /歌词页保持屏幕常亮/ });
     expect(checkbox.closest("label")?.className).toContain("min-h-11");
+  });
+});
+
+describe("SettingsPage 存储与离线", () => {
+  it("shows cached totals and deletes a whole event cache", async () => {
+    await db.audioCache.bulkPut([
+      { key: audioCacheKey("BV1", "1"), bvid: "BV1", cid: "1", title: "a", eventId: "evt-1", bytes: 10, cachedAt: 1 },
+      { key: audioCacheKey("BV1", "2"), bvid: "BV1", cid: "2", title: "b", eventId: "evt-1", bytes: 20, cachedAt: 2 },
+    ]);
+    const user = userEvent.setup();
+    render(<SettingsPage />);
+    expect(await screen.findByText(/已缓存 2 首/)).toBeInTheDocument();
+    expect(screen.getByText("2 首 · 30 B")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "删除该场缓存" }));
+    await vi.waitFor(async () => expect(await db.audioCache.count()).toBe(0));
+  });
+
+  it("warns above the 1 GB soft cap and cleans the oldest tracks", async () => {
+    await db.audioCache.put({
+      key: audioCacheKey("BV1", "1"),
+      bvid: "BV1",
+      cid: "1",
+      title: "big",
+      eventId: "evt-1",
+      bytes: CACHE_CAP_BYTES + 1,
+      cachedAt: 1,
+    });
+    const user = userEvent.setup();
+    render(<SettingsPage />);
+    expect(await screen.findByText(/超过 1 GB 软上限/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "一键清理最久未听" }));
+    await vi.waitFor(async () => expect(await db.audioCache.count()).toBe(0));
+    expect(await screen.findByText(/已清理 1 首/)).toBeInTheDocument();
+  });
+
+  it("persists the Wi-Fi auto-cache toggle", async () => {
+    const user = userEvent.setup();
+    render(<SettingsPage />);
+    await user.click(screen.getByRole("checkbox", { name: /仅在 Wi-Fi 下自动缓存/ }));
+    await vi.waitFor(async () => expect((await db.settings.get(1))?.autoCacheOnWifi).toBe(false));
   });
 });

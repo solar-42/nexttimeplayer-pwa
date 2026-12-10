@@ -40,3 +40,11 @@ export function setlistMatchLabel(match: TrackSetlistMatch): string {
     ? `另一版本 · 歌单第 ${match.position} 首`
     : `歌单第 ${match.position} 首 · ${match.songTitle}`;
 }
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}

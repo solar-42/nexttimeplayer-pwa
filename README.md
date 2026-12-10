@@ -6,9 +6,10 @@
 
 ## 状态
 
-M1 数据层已合入 main；M2 播放层已完成，待真机冒烟。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
+M1 数据层已合入 main；M2 播放层、M3 歌词层与 M4 离线/PWA 层已完成，待真机冒烟。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
 
 - ✅ M3 歌词层：Cookie 设置、字幕轨、歌词视图、降级（2026-12-10）
+- ✅ M4 离线层：Service Worker 外壳与音频缓存、存储治理、PWA 更新提示（2026-12-11）
 
 ## 架构概览
 
@@ -63,3 +64,14 @@ pnpm dev
 - [ ] 断网重进已缓存曲目：歌词从缓存显示（标注「歌词（缓存）」）
 - [ ] 设置页开启屏幕常亮后，/player 播放期间屏幕不熄灭
 - 备注：`/api/bili/subtitles` 若 502，多为 WBI 风控/登录态问题（风险表 §14），换视频或稍后重试验证。
+
+## M4 离线与 PWA 冒烟
+
+`pnpm --filter web build && pnpm --filter web preview` 后（SW 只在构建产物生效，dev 下注册失败会被静默忽略）：
+
+1. 首次访问 DevTools → Application → Service Workers 显示 activated；断网刷新仍能打开首页（导航回退 `index.html`）。
+2. 事件详情页「曲目与缓存」→ 缓存一首 → Application → Cache Storage 出现 `audio-v1`，键为 `https://offline.local/audio/{bvid}/{cid}`。
+3. 播放该曲：Network 面板可见 `offline.local/audio/...` 请求，状态 206 且带 `Content-Range`。
+4. 断网播放已缓存曲目 → 正常出声；未缓存曲目在详情页灰化并显示「需联网」，首页无数据时提示「需要联网完成资料同步」；关闭标签后飞行模式重开 → 详情页「播放整场」可直接播放已缓存曲目。
+5. 设置页「存储与离线」：显示已缓存首数/字节与浏览器可用空间 estimate；「删除该场缓存」后明细消失；构造超过 1 GB 缓存后出现软上限提示，「一键清理最久未听」按 `cachedAt` 最旧优先删除。
+6. 重新 build 部署后刷新页面 → 顶栏出现「有新版本，点击刷新」；点击后新 SW `skipWaiting` 并自动刷新。

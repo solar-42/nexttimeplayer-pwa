@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router";
 import { useCatalogStore } from "../lib/catalogStore";
 import { MiniPlayer } from "./MiniPlayer";
+import { UpdateBanner } from "./UpdateBanner";
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
   isActive ? "font-medium text-accent" : "text-ink-2";
@@ -31,6 +32,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </span>
         </nav>
       </header>
+      <UpdateBanner />
       <div className="mx-auto max-w-3xl p-4 pb-24">{children}</div>
       {pathname === "/player" ? null : <MiniPlayer />}
     </div>

@@ -1,5 +1,6 @@
 import { Link, useNavigate, useParams } from "react-router";
 import { EmptyState } from "../components/EmptyState";
+import { EventTracks } from "../components/EventTracks";
 import { LinkList } from "../components/LinkList";
 import { SetlistPanel } from "../components/SetlistPanel";
 import { isBilibiliUrl } from "../lib/bili";
@@ -58,6 +59,7 @@ export function EventDetailPage() {
         </div>
         <LinkList links={data.links} />
       </section>
+      <EventTracks event={event} />
       <p className="text-xs text-ink-2">
         记录 revision {event.revision} · 更新于 {event.updatedAt.slice(0, 10)}
       </p>

@@ -75,7 +75,7 @@ describe("MiniPlayer", () => {
     const user = userEvent.setup();
     renderAt("/");
     await user.click(await screen.findByLabelText("播放"));
-    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
+    await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
   });
 
   it("advances the queue", async () => {

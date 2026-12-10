@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { CACHE_CAP_BYTES, cleanupOldest, deleteEvent, listCached } from "../lib/audioCache";
 import { useCatalogStore } from "../lib/catalogStore";
-import { db, getSettings } from "../lib/db";
+import { db, getSettings, type AudioCacheMeta } from "../lib/db";
+import { formatBytes } from "../lib/format";
 
 export function SettingsPage() {
   const sync = useCatalogStore((s) => s.sync);
   const checkUpdates = useCatalogStore((s) => s.checkUpdates);
+  const events = useCatalogStore((s) => s.events);
   const formatTime = (ts: number | null) =>
     ts === null ? "从未" : new Date(ts).toLocaleString("zh-CN", { hour12: false });
 
@@ -12,12 +15,34 @@ export function SettingsPage() {
   const [cookieInput, setCookieInput] = useState("");
   const [wakeLock, setWakeLock] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [cacheRows, setCacheRows] = useState<AudioCacheMeta[]>([]);
+  const [autoCacheOnWifi, setAutoCacheOnWifi] = useState(true);
+  const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(null);
+  const [cacheMessage, setCacheMessage] = useState<string | null>(null);
 
   useEffect(() => {
     void getSettings().then((row) => {
       setSavedCookie(row.biliCookie);
       setWakeLock(row.wakeLock);
+      setAutoCacheOnWifi(row.autoCacheOnWifi);
     });
+    void (async () => {
+      const [rows, estimate] = await Promise.all([
+        listCached(),
+        (async () => {
+          try {
+            const value = await navigator.storage?.estimate?.();
+            return value && typeof value.usage === "number" && typeof value.quota === "number"
+              ? { usage: value.usage, quota: value.quota }
+              : null;
+          } catch {
+            return null;
+          }
+        })(),
+      ]);
+      setCacheRows(rows);
+      setStorageEstimate(estimate);
+    })();
   }, []);
 
   const saveCookie = async () => {
@@ -45,6 +70,41 @@ export function SettingsPage() {
     const current = await getSettings();
     await db.settings.put({ ...current, wakeLock: checked });
   };
+
+  const reloadCache = async () => {
+    setCacheRows(await listCached());
+  };
+
+  const removeEventCache = async (eventId: string) => {
+    await deleteEvent(eventId);
+    await reloadCache();
+  };
+
+  const cleanOldest = async () => {
+    const deleted = await cleanupOldest();
+    setCacheMessage(`已清理 ${deleted} 首`);
+    await reloadCache();
+  };
+
+  const toggleAutoCache = async (checked: boolean) => {
+    setAutoCacheOnWifi(checked);
+    const current = await getSettings();
+    await db.settings.put({ ...current, autoCacheOnWifi: checked });
+  };
+
+  const groups = useMemo(() => {
+    const map = new Map<string, { bytes: number; count: number }>();
+    for (const row of cacheRows) {
+      const group = map.get(row.eventId) ?? { bytes: 0, count: 0 };
+      group.bytes += row.bytes;
+      group.count += 1;
+      map.set(row.eventId, group);
+    }
+    return [...map.entries()];
+  }, [cacheRows]);
+  const totalCacheBytes = cacheRows.reduce((sum, row) => sum + row.bytes, 0);
+  const overCap = totalCacheBytes > CACHE_CAP_BYTES;
+  const eventTitleOf = (eventId: string) => events.find((e) => e.id === eventId)?.data.title ?? "未知演出";
 
   return (
     <div className="space-y-6">
@@ -98,6 +158,57 @@ export function SettingsPage() {
           <input type="checkbox" checked={wakeLock} onChange={(e) => void toggleWakeLock(e.currentTarget.checked)} />
           歌词页保持屏幕常亮
         </label>
+      </section>
+      <section className="space-y-2 rounded-xl border border-line bg-surface p-4 text-sm">
+        <h2 className="font-serif-cn text-lg font-bold">存储与离线</h2>
+        <p className="text-ink-2">
+          已缓存 {cacheRows.length} 首 · {formatBytes(totalCacheBytes)}
+          {storageEstimate !== null
+            ? ` · 已用 ${formatBytes(storageEstimate.usage)} / 配额 ${formatBytes(storageEstimate.quota)}`
+            : ""}
+        </p>
+        {overCap ? (
+          <p className="text-accent">
+            <span aria-hidden="true">●</span> 已超过 1 GB 软上限，建议清理最久未听的缓存。
+          </p>
+        ) : null}
+        {cacheRows.length > 0 ? (
+          <button type="button" onClick={() => void cleanOldest()} className="min-h-11 rounded-lg border border-line px-4">
+            一键清理最久未听
+          </button>
+        ) : null}
+        {groups.length > 0 ? (
+          <ul className="divide-y divide-line rounded-lg border border-line">
+            {groups.map(([eventId, group]) => (
+              <li key={eventId} className="flex min-h-11 items-center gap-3 px-3 py-2">
+                <span className="flex-1 truncate">{eventTitleOf(eventId)}</span>
+                <span className="text-xs text-ink-2">
+                  {group.count} 首 · {formatBytes(group.bytes)}
+                </span>
+                <button
+                  type="button"
+                  aria-label="删除该场缓存"
+                  onClick={() => void removeEventCache(eventId)}
+                  className="min-h-11 px-2 text-xs text-ink-2"
+                >
+                  删除
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-ink-2">还没有缓存任何音频。</p>
+        )}
+        <label className="flex min-h-11 items-center gap-2">
+          <input
+            type="checkbox"
+            checked={autoCacheOnWifi}
+            onChange={(e) => void toggleAutoCache(e.currentTarget.checked)}
+          />
+          仅在 Wi-Fi 下自动缓存正在播放的曲目
+        </label>
+        {cacheMessage !== null ? <p className="text-accent">{cacheMessage}</p> : null}
+        <p className="text-xs text-ink-2">离线缓存只存音频文件与曲目信息，不上传任何数据。</p>
       </section>
       <section className="space-y-1 rounded-xl border border-line bg-surface p-4 text-sm text-ink-2">
         <h2 className="font-serif-cn text-lg font-bold text-ink">关于</h2>
