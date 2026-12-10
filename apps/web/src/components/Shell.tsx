@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link, NavLink } from "react-router";
+import { Link, NavLink, useLocation } from "react-router";
 import { useCatalogStore } from "../lib/catalogStore";
 import { MiniPlayer } from "./MiniPlayer";
 
@@ -8,6 +8,7 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
 
 export function Shell({ children }: { children: ReactNode }) {
   const sync = useCatalogStore((s) => s.sync);
+  const { pathname } = useLocation();
   return (
     <div className="min-h-dvh">
       <header className="border-b border-line bg-surface">
@@ -31,7 +32,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </nav>
       </header>
       <div className="mx-auto max-w-3xl p-4 pb-24">{children}</div>
-      <MiniPlayer />
+      {pathname === "/player" ? null : <MiniPlayer />}
     </div>
   );
 }

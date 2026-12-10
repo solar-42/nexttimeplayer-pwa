@@ -18,6 +18,7 @@ export interface PlayerState {
   duration: number;
   buffered: number;
   error: string | null;
+  lastEventBiliUrl: string | null;
   playEvent: (event: EventRecord, sourceIndex?: number) => Promise<void>;
   playTrackAt: (index: number) => void;
   toggle: () => void;
@@ -26,6 +27,7 @@ export interface PlayerState {
   seek: (seconds: number) => void;
   stop: () => void;
   retry: () => void;
+  retryLastEvent: () => void;
 }
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
@@ -39,11 +41,29 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   duration: 0,
   buffered: 0,
   error: null,
+  lastEventBiliUrl: null,
 
   async playEvent(event, sourceIndex) {
     // 入口即递增代际：无论两个请求的 resolve 以何种顺序结算，写回状态的都只有最后发起的那次
     const token = ++loadToken;
-    set({ loading: true, error: null });
+    lastEventRequest = event;
+    audio.pause();
+    const biliUrl = event.data.links.find((link) => isBilibiliUrl(link.url))?.url ?? null;
+    // 新播放意图入口即替换队列并清掉旧快照：解析失败时错误态仍能以本场演出为上下文
+    set({
+      loading: true,
+      error: null,
+      eventId: event.id,
+      eventTitle: event.data.title,
+      queue: [],
+      currentIndex: -1,
+      playing: false,
+      position: 0,
+      duration: 0,
+      buffered: 0,
+      lastEventBiliUrl: biliUrl,
+    });
+    clearSnapshot();
     const biliLinks = event.data.links.filter((link) => isBilibiliUrl(link.url));
     const links = sourceIndex === undefined ? biliLinks : biliLinks.slice(sourceIndex, sourceIndex + 1);
     if (links.length === 0) {
@@ -135,9 +155,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     void loadCurrent();
   },
 
+  retryLastEvent() {
+    const last = lastEventRequest;
+    if (last === null) return;
+    retried = false;
+    lastTrackKey = null;
+    void get().playEvent(last);
+  },
+
   stop() {
     clearWatchdog();
     lastTrackKey = null;
+    lastEventRequest = null;
     retried = false;
     loadToken += 1;
     audio.pause();
@@ -154,6 +183,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       duration: 0,
       buffered: 0,
       error: null,
+      lastEventBiliUrl: null,
     });
     clearSnapshot();
   },
@@ -175,6 +205,7 @@ let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
 let loadToken = 0;
 let retried = false;
 let lastTrackKey: string | null = null;
+let lastEventRequest: EventRecord | null = null;
 
 function clearWatchdog(): void {
   if (watchdogTimer !== null) {
@@ -266,8 +297,12 @@ async function loadCurrent(): Promise<void> {
   armWatchdog(token);
   try {
     await audio.play();
-  } catch {
-    // 自动播放被浏览器拦截时保持暂停，等待用户手势
+  } catch (err) {
+    // 手势策略拒绝自动播放：流本身可能健康，保持暂停等待用户手势；看门狗重试只对卡流有意义
+    if (err instanceof DOMException && err.name === "NotAllowedError") {
+      clearWatchdog();
+      usePlayerStore.setState({ loading: false });
+    }
   }
 }
 
@@ -289,7 +324,7 @@ audio.addEventListener("progress", () => {
   usePlayerStore.setState({ buffered: buffered.end(buffered.length - 1) });
 });
 audio.addEventListener("play", () => {
-  usePlayerStore.setState({ playing: true });
+  usePlayerStore.setState({ playing: true, error: null });
 });
 audio.addEventListener("pause", () => {
   usePlayerStore.setState({ playing: false });

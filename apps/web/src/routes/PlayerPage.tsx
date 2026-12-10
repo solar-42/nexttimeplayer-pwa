@@ -20,9 +20,40 @@ export function PlayerPage() {
   const seek = usePlayerStore((s) => s.seek);
   const retry = usePlayerStore((s) => s.retry);
   const playTrackAt = usePlayerStore((s) => s.playTrackAt);
+  const retryLastEvent = usePlayerStore((s) => s.retryLastEvent);
+  const lastEventBiliUrl = usePlayerStore((s) => s.lastEventBiliUrl);
 
   const track = queue[currentIndex];
   if (track === undefined) {
+    if (loading) {
+      return <EmptyState title="正在准备播放" hint="正在解析 B站 视频信息…" />;
+    }
+    if (error !== null) {
+      return (
+        <article className="space-y-4">
+          <header className="flex items-center gap-3">
+            <Link
+              to={eventId !== null ? `/events/${eventId}` : "/events"}
+              className="shrink-0 text-sm text-accent"
+            >
+              ← 返回演出
+            </Link>
+            <span className="truncate text-sm text-ink-2">{eventTitle}</span>
+          </header>
+          <section className="space-y-3 rounded-xl border border-line bg-surface p-4 text-center text-sm">
+            <p className="text-accent">{error}</p>
+            <button type="button" onClick={retryLastEvent} className="min-h-11 rounded-lg border border-line px-3 py-1.5">
+              重试
+            </button>
+            {lastEventBiliUrl !== null ? (
+              <a href={lastEventBiliUrl} target="_blank" rel="noreferrer" className="block text-accent">
+                在 B站 看原视频 ↗
+              </a>
+            ) : null}
+          </section>
+        </article>
+      );
+    }
     return <EmptyState title="还没有播放队列" hint="打开演出的详情页，点击「播放整场」" />;
   }
   const [from, to] = coverColors(track.eventId);
@@ -50,7 +81,7 @@ export function PlayerPage() {
       {error !== null ? (
         <section className="space-y-2 rounded-xl border border-line bg-surface p-3 text-center text-sm">
           <p className="text-accent">{error}</p>
-          <button type="button" onClick={retry} className="rounded-lg border border-line px-3 py-1.5">
+          <button type="button" onClick={retry} className="min-h-11 rounded-lg border border-line px-3 py-1.5">
             重试
           </button>
         </section>

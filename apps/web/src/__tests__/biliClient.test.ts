@@ -48,6 +48,14 @@ describe("biliApi.resolve", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("boom", { status: 502 })));
     await expect(biliApi.resolve("BV1Md4y1T7VW")).rejects.toThrow("HTTP 502");
   });
+
+  it("bounds the resolve request with an abort timeout signal", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json(payload));
+    vi.stubGlobal("fetch", fetchMock);
+    await biliApi.resolve("BV1Md4y1T7VW");
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
 });
 
 describe("biliApi.streamUrl", () => {

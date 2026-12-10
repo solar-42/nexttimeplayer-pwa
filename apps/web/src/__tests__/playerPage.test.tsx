@@ -121,7 +121,7 @@ describe("PlayerPage", () => {
     renderAt("/player");
     expect(await screen.findByRole("heading", { name: "秋酿 (Live)" })).toBeInTheDocument();
     expect(screen.getByText("播放队列")).toBeInTheDocument();
-    // 全局 MiniPlayer 也展示同一徽标文案，断言范围限定到播放页本体
+    // /player 上全局 MiniPlayer 已隐藏（重复徽标不再出现），断言仍限定到播放页本体
     expect(within(screen.getByRole("article")).getByText(/歌单第 1 首 · 秋酿/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /在 B站 看原视频/ })).toHaveAttribute("href", trackA.sourceUrl);
   });
@@ -148,6 +148,57 @@ describe("PlayerPage", () => {
     expect(await screen.findByText(/播放失败：/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "重试" }));
     expect(usePlayerStore.getState().error).toBeNull();
+  });
+
+  it("surfaces the resolve failure instead of the empty queue hint", async () => {
+    usePlayerStore.setState({
+      eventId: "22222222-2222-4222-8222-222222222222",
+      eventTitle: "长春站巡演",
+      queue: [],
+      currentIndex: -1,
+      loading: false,
+      error: "视频信息解析失败，请稍后重试",
+      lastEventBiliUrl: "https://www.bilibili.com/video/BV1Md4y1T7VW/",
+    });
+    renderAt("/player");
+    expect(await screen.findByText(/解析失败/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /在 B站 看原视频/ })).toHaveAttribute(
+      "href",
+      "https://www.bilibili.com/video/BV1Md4y1T7VW/",
+    );
+    expect(screen.getByRole("link", { name: /返回演出/ })).toHaveAttribute(
+      "href",
+      "/events/22222222-2222-4222-8222-222222222222",
+    );
+    expect(screen.queryByText("还没有播放队列")).toBeNull();
+  });
+
+  it("shows a preparing hint while the first resolve is in flight", () => {
+    usePlayerStore.setState({
+      eventId: null,
+      eventTitle: "",
+      queue: [],
+      currentIndex: -1,
+      loading: true,
+      error: null,
+      lastEventBiliUrl: null,
+    });
+    renderAt("/player");
+    expect(screen.getByText("正在准备播放")).toBeInTheDocument();
+    expect(screen.queryByText("还没有播放队列")).toBeNull();
+  });
+
+  it("hides the global mini player on the full player page", async () => {
+    renderAt("/player");
+    await screen.findByRole("heading", { name: "秋酿 (Live)" });
+    // MiniPlayer 的曲目链接在 /player 上不应重复出现（本页只保留文章内控件）
+    expect(screen.queryByRole("link", { name: /秋酿 \(Live\)/ })).toBeNull();
+  });
+
+  it("still shows the global mini player outside the player page", async () => {
+    renderAt(`/events/${eventId}`);
+    expect(await screen.findByRole("link", { name: /秋酿 \(Live\)/ })).toBeInTheDocument();
   });
 });
 

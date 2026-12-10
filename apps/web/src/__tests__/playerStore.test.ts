@@ -181,12 +181,12 @@ describe("播放降级与 Media Session", () => {
     Object.defineProperty(audio, "readyState", { configurable: true, get: () => HTMLMediaElement.HAVE_FUTURE_DATA });
     try {
       await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
-      // 模拟浏览器事件：play 置 playing=true；canplay 清 loading 并清掉看门狗
+      // 不派发 canplay：让定时器真正到点，验证 forced readyState 使看门狗放行
+      //（canplay 会提前清掉看门狗，使 readyState 早退分支从未真正执行）；play 仅置 playing=true
       audio.dispatchEvent(new Event("play"));
-      audio.dispatchEvent(new Event("canplay"));
       const loadCallsAfterStart = vi.mocked(HTMLMediaElement.prototype.load).mock.calls.length;
       await new Promise((resolve) => setTimeout(resolve, 150));
-      // 曲目只装载一次：超过 watchdogMs 后不得重载、不得进入 error
+      // 曲目只装载一次：超过 watchdogMs 后不得重载、不得进入 error（无 canplay 时 loading 保持 true，故不断言）
       expect(vi.mocked(HTMLMediaElement.prototype.load).mock.calls.length).toBe(loadCallsAfterStart);
       expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
       expect(usePlayerStore.getState().error).toBeNull();
@@ -206,6 +206,25 @@ describe("播放降级与 Media Session", () => {
     usePlayerStore.getState().retry();
     expect(usePlayerStore.getState().error).toBeNull();
     await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(3));
+  });
+
+  it("treats autoplay denial (NotAllowedError) as gesture policy, not a stream failure", async () => {
+    PLAYER_TIMINGS.watchdogMs = 20;
+    vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValue(
+      new DOMException("blocked by gesture policy", "NotAllowedError"),
+    );
+    await usePlayerStore.getState().playEvent(event);
+    await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const state = usePlayerStore.getState();
+    expect(state.error).toBeNull();
+    expect(state.loading).toBe(false);
+    // 看门狗已被清除：不得触发重试播放
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    // 手动恢复播放后错误横幅清除
+    usePlayerStore.setState({ error: "旧错误" });
+    getPlayerAudio().dispatchEvent(new Event("play"));
+    expect(usePlayerStore.getState().error).toBeNull();
   });
 
   it("publishes media session metadata and handlers", async () => {
@@ -321,6 +340,21 @@ describe("并发播放与恢复桥接", () => {
     expect(state.queue).toHaveLength(1);
     expect(state.queue[0]?.cid).toBe("999");
     await vi.waitFor(() => expect(getPlayerAudio().src).toContain("cid=999"));
+  });
+
+  it("clears the old queue at playEvent entry and retries the last request after a failure", async () => {
+    await usePlayerStore.getState().playEvent(event);
+    vi.mocked(biliApi.resolve).mockRejectedValueOnce(new Error("resolve -> HTTP 502"));
+    await usePlayerStore.getState().playEvent(secondEvent);
+    const failed = usePlayerStore.getState();
+    expect(failed.queue).toHaveLength(0);
+    expect(failed.eventId).toBe(secondEvent.id);
+    expect(failed.error).toContain("解析失败");
+    expect(failed.lastEventBiliUrl).toBe("https://www.bilibili.com/video/BV1xx411c7mD/");
+    vi.mocked(biliApi.resolve).mockResolvedValueOnce(secondFixture);
+    usePlayerStore.getState().retryLastEvent();
+    await vi.waitFor(() => expect(usePlayerStore.getState().queue).toHaveLength(1));
+    expect(usePlayerStore.getState().eventId).toBe(secondEvent.id);
   });
 
   it("loads the current track when toggling a restored queue without an audio source", async () => {

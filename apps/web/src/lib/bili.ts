@@ -4,6 +4,8 @@ import {
   type BiliResolveResponse,
 } from "@nexttimeplayer/shared";
 
+const RESOLVE_TIMEOUT_MS = 10_000;
+
 function hostOf(url: string): string {
   try {
     return new URL(url).hostname;
@@ -20,7 +22,10 @@ export function isBilibiliUrl(url: string): boolean {
 export const biliApi = {
   async resolve(target: string): Promise<BiliResolveResponse> {
     const query = BVID_RE.test(target) ? `bvid=${target}` : `url=${encodeURIComponent(target)}`;
-    const res = await fetch(`/api/bili/resolve?${query}`, { headers: { Accept: "application/json" } });
+    const res = await fetch(`/api/bili/resolve?${query}`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(RESOLVE_TIMEOUT_MS),
+    });
     if (!res.ok) throw new Error(`resolve -> HTTP ${res.status}`);
     return biliResolveResponseSchema.parse(await res.json());
   },
