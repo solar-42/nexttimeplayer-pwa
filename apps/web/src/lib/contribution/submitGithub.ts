@@ -5,6 +5,7 @@ import {
   createPullViaProxy,
   ensureFork,
   getForkFileSha,
+  getForkMainCommitSha,
   getPullState,
   getUpstreamEventFile,
   putForkFile,
@@ -91,7 +92,9 @@ export async function submitSignedContribution(input: SubmitSignedInput): Promis
     const branch = `contribute/evt-${input.plan.eventRecord.id.slice(0, 8)}-${now()}`;
     const label = input.plan.scenario === "video" ? "视频补充" : "资料修正";
     const message = `${label}: ${input.plan.eventRecord.data.title} (r${input.plan.eventRecord.revision - 1}→r${input.plan.eventRecord.revision})`;
-    await createForkBranch(input.token, input.login, branch, forkSha);
+    // 建分支的 sha 必须是提交 sha（refs API 语义），不能复用文件 blob sha
+    const forkCommitSha = await getForkMainCommitSha(input.token, input.login);
+    await createForkBranch(input.token, input.login, branch, forkCommitSha);
     await putForkFile(input.token, input.login, {
       path: sourcePath,
       contentBase64: bytesToBase64(new TextEncoder().encode(prettyRecordJson(input.plan.sourceRecord))),

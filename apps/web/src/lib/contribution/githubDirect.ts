@@ -57,6 +57,12 @@ const fileShaSchema = z.object({
   sha: z.string().min(1),
 });
 
+const forkRefSchema = z.object({
+  object: z.object({
+    sha: z.string().min(1),
+  }),
+});
+
 const pullSummarySchema = z.object({
   number: z.number(),
   html_url: z.string().min(1),
@@ -139,6 +145,14 @@ export async function getForkFileSha(token: string, login: string, path: string)
   const file = fileShaSchema.safeParse(await readJson(res));
   if (!file.success) throw new GitHubDirectError("invalid_payload", "fork 文件响应格式无效");
   return file.data.sha;
+}
+
+export async function getForkMainCommitSha(token: string, login: string): Promise<string> {
+  const res = await ghFetch(token, `${GITHUB_API}/repos/${login}/fddm/git/ref/heads/main`);
+  if (!res.ok) throw new GitHubDirectError("http", `fork 分支查询失败（HTTP ${res.status}）`);
+  const ref = forkRefSchema.safeParse(await readJson(res));
+  if (!ref.success) throw new GitHubDirectError("invalid_payload", "fork 分支响应格式无效");
+  return ref.data.object.sha;
 }
 
 export async function createForkBranch(token: string, login: string, branch: string, fromSha: string): Promise<void> {

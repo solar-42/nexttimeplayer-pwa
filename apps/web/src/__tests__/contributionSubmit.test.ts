@@ -118,6 +118,11 @@ function happyRoutes(overrides: { upstreamSha?: string; forkShas?: string[]; prS
         return Response.json({ sha, content: UPSTREAM_B64 });
       },
     },
+    // fork main 分支的提交 sha
+    {
+      match: (url) => url === "https://api.github.com/repos/octocat/fddm/git/ref/heads/main",
+      handle: () => Response.json({ object: { sha: "commit1" } }),
+    },
     // fork 建分支
     {
       match: (url) => url === "https://api.github.com/repos/octocat/fddm/git/refs",
@@ -238,7 +243,7 @@ describe("submitSignedContribution", () => {
     const branchCall = calls.find((call) => call.url === "https://api.github.com/repos/octocat/fddm/git/refs");
     expect(JSON.parse(String(branchCall?.init?.body))).toEqual({
       ref: `refs/heads/${result.branch}`,
-      sha: "base1",
+      sha: "commit1",
     });
     const puts = calls.filter((call) => call.init?.method === "PUT");
     expect(puts).toHaveLength(2);
@@ -286,6 +291,7 @@ describe("submitSignedContribution", () => {
         match: (url) => url.includes(`/repos/octocat/fddm/contents/data/events/${EVENT_ID}.json`),
         handle: () => Response.json({ sha: "base1", content: UPSTREAM_B64 }),
       },
+      { match: (url) => url === "https://api.github.com/repos/octocat/fddm/git/ref/heads/main", handle: () => Response.json({ object: { sha: "commit1" } }) },
       { match: (url) => url === "https://api.github.com/repos/octocat/fddm/git/refs", handle: () => Response.json({}, { status: 201 }) },
       { match: (url, init) => url.includes("/repos/octocat/fddm/contents/data/") && init?.method === "PUT", handle: () => Response.json({}, { status: 201 }) },
       { match: (url) => url === "/api/gh/pulls", handle: () => Response.json({ number: 42, html_url: "https://github.com/solar-42/fddm/pull/42" }, { status: 201 }) },
@@ -338,7 +344,7 @@ describe("getPullState", () => {
     vi.stubGlobal("fetch", fetchMock);
     await expect(getPullState(42)).resolves.toEqual({ state: "closed", merged: true, mergeable: null });
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
-    expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(new Headers(init.headers).get("authorization")).toBeNull();
   });
 
   it("maps 404 to null", async () => {
