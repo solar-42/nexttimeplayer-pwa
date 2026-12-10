@@ -1,6 +1,7 @@
 import {
   BVID_RE,
   biliResolveResponseSchema,
+  biliSubtitleBodySchema,
   biliSubtitleTrackSchema,
   type BiliResolveResponse,
 } from "@nexttimeplayer/shared";
@@ -264,5 +265,35 @@ export function mountBiliRoutes(app: Hono, deps: BiliDeps = {}): void {
       if (parsed.success) subtitles.push(parsed.data);
     }
     return Response.json({ subtitles }, { headers: { "Cache-Control": "no-store" } });
+  });
+
+  function isAllowedSubtitleHost(host: string): boolean {
+    return host === "hdslb.com" || host.endsWith(".hdslb.com");
+  }
+
+  app.get("/api/bili/subtitle", async (c) => {
+    const src = c.req.query("src");
+    if (src === undefined || src === "") return jsonError(400, "missing_param");
+    let target: URL;
+    try {
+      target = new URL(src);
+    } catch {
+      return jsonError(400, "invalid_src");
+    }
+    if ((target.protocol !== "https:" && target.protocol !== "http:") || !isAllowedSubtitleHost(target.hostname)) {
+      return jsonError(400, "invalid_src");
+    }
+    // 字幕 CDN 不需要也不得携带用户 Cookie
+    let json: unknown;
+    try {
+      const res = await fetchUpstream(target.toString(), { headers: UPSTREAM_HEADERS });
+      if (!res.ok) return jsonError(502, "upstream_unavailable");
+      json = await res.json();
+    } catch {
+      return jsonError(502, "upstream_unavailable");
+    }
+    const parsed = biliSubtitleBodySchema.safeParse(json);
+    if (!parsed.success) return jsonError(502, "upstream_unavailable");
+    return Response.json(parsed.data, { headers: { "Cache-Control": "no-store" } });
   });
 }

@@ -305,3 +305,53 @@ describe("bili subtitles", () => {
     expect((await app.request("/api/bili/subtitles?bvid=BV1Md4y1T7VW&cid=111")).status).toBe(502);
   });
 });
+
+const subtitleJson = JSON.stringify({
+  body: [
+    { from: 0, to: 3, content: "第一句", sid: 1 },
+    { from: 3, to: 6, content: "第二句", sid: 2 },
+  ],
+});
+
+describe("bili subtitle proxy", () => {
+  it("proxies whitelisted hosts without forwarding cookies", async () => {
+    const { fetch: upstream, calls } = routedFetch([
+      { match: (url) => url.startsWith("https://i0.hdslb.com/"), handle: () => new Response(subtitleJson) },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const src = encodeURIComponent("https://i0.hdslb.com/bfs/subtitle/a.json?deadline=1");
+    const res = await app.request(`/api/bili/subtitle?src=${src}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    const body = (await res.json()) as { body: Array<{ from: number; content: string }> };
+    expect(body.body).toEqual([
+      { from: 0, to: 3, content: "第一句" },
+      { from: 3, to: 6, content: "第二句" },
+    ]);
+    const headers = calls[0]?.init?.headers as Record<string, string>;
+    expect(headers.Cookie).toBeUndefined();
+  });
+
+  it("rejects missing src, bad urls and non-whitelisted hosts", async () => {
+    const { fetch: upstream } = routedFetch([]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    expect((await app.request("/api/bili/subtitle")).status).toBe(400);
+    expect((await app.request(`/api/bili/subtitle?src=${encodeURIComponent("notaurl")}`)).status).toBe(400);
+    const evil = encodeURIComponent("https://evil.com/a.json");
+    expect((await app.request(`/api/bili/subtitle?src=${evil}`)).status).toBe(400);
+    const lookalike = encodeURIComponent("https://hdslb.com.evil.com/a.json");
+    expect((await app.request(`/api/bili/subtitle?src=${lookalike}`)).status).toBe(400);
+  });
+
+  it("maps upstream failures and malformed bodies to 502", async () => {
+    const { fetch: upstream } = routedFetch([
+      { match: (url) => url.includes("/500.json"), handle: () => new Response("boom", { status: 500 }) },
+      { match: (url) => url.includes("/bad.json"), handle: () => new Response(JSON.stringify({ nope: 1 })) },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const src500 = encodeURIComponent("https://i0.hdslb.com/500.json");
+    expect((await app.request(`/api/bili/subtitle?src=${src500}`)).status).toBe(502);
+    const srcBad = encodeURIComponent("https://i0.hdslb.com/bad.json");
+    expect((await app.request(`/api/bili/subtitle?src=${srcBad}`)).status).toBe(502);
+  });
+});
