@@ -2,10 +2,14 @@ import type { PublicRecord } from "@nexttimeplayer/shared";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../app/App";
 import { useCatalogStore } from "../lib/catalogStore";
 import { db } from "../lib/db";
+
+vi.mock("../lib/sync", () => ({
+  syncNow: vi.fn(async () => ({ status: "throttled", releaseVersion: null })),
+}));
 
 const eventId = "11111111-1111-4111-8111-111111111111";
 

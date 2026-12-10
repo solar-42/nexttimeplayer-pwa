@@ -1,6 +1,7 @@
 import { sha256Hex, type PublicRecord } from "@nexttimeplayer/shared";
 import { stateHash } from "@nexttimeplayer/sync";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { catalogApi } from "../lib/api";
 import { db } from "../lib/db";
 
 const encoder = new TextEncoder();
@@ -35,6 +36,7 @@ function rec(id: string, revision: number): PublicRecord {
 
 const idA = "11111111-1111-4111-8111-111111111111";
 const idB = "22222222-2222-4222-8222-222222222222";
+const idC = "33333333-3333-4333-8333-333333333333";
 
 interface FakeRelease {
   channel: unknown;
@@ -168,7 +170,29 @@ describe("syncNow", () => {
   it("reports up-to-date without downloading when versions match", async () => {
     state.release = await buildRelease(1, [rec(idA, 1)]);
     await syncNow({ force: true });
+    vi.mocked(catalogApi.latest).mockClear();
+    vi.mocked(catalogApi.manifest).mockClear();
     const again = await syncNow({ force: true });
     expect(again.status).toBe("up-to-date");
+    expect(catalogApi.latest).toHaveBeenCalledTimes(1);
+    expect(catalogApi.manifest).not.toHaveBeenCalled();
+  });
+
+  it("self-heals a corrupted local base via snapshot fallback", async () => {
+    const v1Records = [rec(idA, 1), rec(idB, 1), rec(idC, 1)];
+    state.release = await buildRelease(1, v1Records);
+    await syncNow({ force: true });
+
+    await db.records.put(rec(idC, 99)); // 本地基座损坏，且该记录不在 v2 增量内
+
+    const v2Records = [rec(idA, 2), rec(idB, 1), rec(idC, 1)];
+    state.release = await buildRelease(2, v2Records, { version: 1, records: v1Records });
+    const outcome = await syncNow({ force: true });
+
+    expect(outcome.status).toBe("updated");
+    expect(outcome.releaseVersion).toBe(2);
+    expect((await db.records.get(idA))?.revision).toBe(2);
+    expect((await db.records.get(idC))?.revision).toBe(1);
+    expect((await db.syncMeta.get(1))?.lastError).toBeNull();
   });
 });

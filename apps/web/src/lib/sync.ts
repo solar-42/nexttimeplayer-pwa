@@ -14,6 +14,7 @@ import {
   validateRows,
   verifyBytes,
 } from "@nexttimeplayer/sync";
+import Dexie from "dexie";
 import { catalogApi } from "./api";
 import { db, getSyncMeta, type SyncMeta } from "./db";
 
@@ -44,8 +45,13 @@ async function applyStagedRows(
     await db.staging.bulkPut(rows);
   });
   await db.transaction("rw", db.records, db.staging, db.syncMeta, async () => {
+    const staged = await db.staging.toArray();
+    const stagedHash = await Dexie.waitFor(stateHash(staged));
+    if (stagedHash !== stateSha) {
+      throw new Error(`staging modified concurrently: expected ${stateSha}, got ${stagedHash}`);
+    }
     await db.records.clear();
-    await db.records.bulkPut(await db.staging.toArray());
+    await db.records.bulkPut(staged);
     await db.staging.clear();
     await db.syncMeta.put({
       ...meta,
@@ -61,6 +67,16 @@ async function applyStagedRows(
 
 function decodeRows(plain: Uint8Array): PublicRecord[] {
   return validateRows(parseNdjson(new TextDecoder().decode(plain)));
+}
+
+type ManifestLike = Parameters<typeof pickPlan>[0];
+
+async function loadSnapshotRows(manifest: ManifestLike): Promise<PublicRecord[]> {
+  const gz = await catalogApi.snapshot(manifest.snapshot.sha256);
+  await verifyBytes(gz, manifest.snapshot);
+  const rows = decodeRows(await gunzip(gz));
+  assertSnapshotRows(rows, manifest);
+  return rows;
 }
 
 async function doSync({ force }: { force?: boolean }): Promise<SyncOutcome> {
@@ -89,6 +105,7 @@ async function doSync({ force }: { force?: boolean }): Promise<SyncOutcome> {
     }
 
     let rows: PublicRecord[];
+    let computed: string;
     if (plan.kind === "delta") {
       const base = await db.records.toArray();
       const gz = await catalogApi.delta(plan.delta.fromVersion, plan.delta.file.sha256);
@@ -96,15 +113,16 @@ async function doSync({ force }: { force?: boolean }): Promise<SyncOutcome> {
       const deltaRows = decodeRows(await gunzip(gz));
       assertDeltaRows(deltaRows, plan.delta);
       rows = mergeRows(base, deltaRows);
+      computed = await stateHash(rows);
+      if (computed !== manifest.stateSha256) {
+        // 本地基座可能已损坏（并发写坏等），增量必然复现同一错配；降级全量快照自愈一次
+        rows = await loadSnapshotRows(manifest);
+        computed = await stateHash(rows);
+      }
     } else {
-      const gz = await catalogApi.snapshot(manifest.snapshot.sha256);
-      await verifyBytes(gz, manifest.snapshot);
-      const snapshotRows = decodeRows(await gunzip(gz));
-      assertSnapshotRows(snapshotRows, manifest);
-      rows = snapshotRows;
+      rows = await loadSnapshotRows(manifest);
+      computed = await stateHash(rows);
     }
-
-    const computed = await stateHash(rows);
     if (computed !== manifest.stateSha256) {
       throw new Error(`state hash mismatch: expected ${manifest.stateSha256}, got ${computed}`);
     }

@@ -1,7 +1,7 @@
-import type { EventRecord, PublicRecord } from "@nexttimeplayer/shared";
+import { eventRecordSchema, type EventRecord } from "@nexttimeplayer/shared";
 import type Fuse from "fuse.js";
 import { create } from "zustand";
-import { db, getSyncMeta } from "./db";
+import { DEFAULT_SYNC_META, db, getSyncMeta } from "./db";
 import { buildSearchIndex } from "./search";
 import { syncNow, type SyncOutcome } from "./sync";
 
@@ -27,8 +27,13 @@ export function getSearchIndex(): Fuse<EventRecord> | null {
 }
 
 async function loadEventsFromDb(): Promise<EventRecord[]> {
-  const rows = (await db.records.where("kind").equals("event").toArray()) as PublicRecord[];
-  const events = rows as unknown as EventRecord[];
+  const rows = await db.records.where("kind").equals("event").toArray();
+  const events: EventRecord[] = [];
+  for (const row of rows) {
+    const parsed = eventRecordSchema.safeParse(row);
+    if (parsed.success) events.push(parsed.data);
+    else console.warn(`跳过非法演出记录 ${row.id}：${parsed.error.issues[0]?.message ?? "schema 校验失败"}`);
+  }
   events.sort((a, b) => (b.data.time.date ?? "").localeCompare(a.data.time.date ?? ""));
   searchIndex = buildSearchIndex(events);
   return events;
@@ -40,8 +45,13 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   sync: { releaseVersion: null, lastSyncedAt: null, error: null, running: false },
 
   async load() {
-    const meta = await getSyncMeta();
-    const events = await loadEventsFromDb();
+    const meta = await getSyncMeta().catch(() => DEFAULT_SYNC_META);
+    let events: EventRecord[] = [];
+    try {
+      events = await loadEventsFromDb();
+    } catch (error) {
+      console.error("读取本地资料库失败", error);
+    }
     set({
       events,
       ready: true,
@@ -53,23 +63,34 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
       },
     });
     if (events.length === 0) await get().checkUpdates(true);
+    else await get().checkUpdates(false);
   },
 
   async checkUpdates(force = false) {
     set((state) => ({ sync: { ...state.sync, running: true } }));
-    const outcome: SyncOutcome = await syncNow({ force });
-    const meta = await getSyncMeta();
-    if (outcome.status === "updated") {
-      const events = await loadEventsFromDb();
-      set({ events });
+    let outcome: SyncOutcome;
+    try {
+      outcome = await syncNow({ force });
+    } catch (error) {
+      outcome = { status: "error", releaseVersion: null, error: error instanceof Error ? error.message : String(error) };
     }
-    set({
-      sync: {
-        releaseVersion: meta.releaseVersion,
-        lastSyncedAt: meta.lastSyncedAt,
-        error: outcome.status === "error" ? (outcome.error ?? "同步失败") : null,
-        running: false,
-      },
-    });
+    try {
+      const meta = await getSyncMeta();
+      if (outcome.status === "updated") {
+        set({ events: await loadEventsFromDb() });
+      }
+      set({
+        sync: {
+          releaseVersion: meta.releaseVersion,
+          lastSyncedAt: meta.lastSyncedAt,
+          error: outcome.status === "error" ? (outcome.error ?? "同步失败") : null,
+          running: false,
+        },
+      });
+    } catch (error) {
+      set((state) => ({
+        sync: { ...state.sync, running: false, error: error instanceof Error ? error.message : String(error) },
+      }));
+    }
   },
 }));

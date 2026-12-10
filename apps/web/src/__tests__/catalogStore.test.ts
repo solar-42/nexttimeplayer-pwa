@@ -1,7 +1,13 @@
 import type { PublicRecord } from "@nexttimeplayer/shared";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useCatalogStore } from "../lib/catalogStore";
+import { db } from "../lib/db";
 import { formatEventDate, performanceTypeLabel } from "../lib/format";
 import { buildSearchIndex, searchEvents } from "../lib/search";
+
+vi.mock("../lib/sync", () => ({
+  syncNow: vi.fn(async () => ({ status: "throttled", releaseVersion: null })),
+}));
 
 const events = [
   {
@@ -52,6 +58,37 @@ const events = [
     },
   },
 ] as unknown as PublicRecord[];
+
+beforeEach(async () => {
+  await db.records.clear();
+  await db.syncMeta.clear();
+  await db.staging.clear();
+});
+
+describe("catalogStore", () => {
+  it("skips event rows whose data fails schema validation", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const valid = events[0]!;
+    const broken = {
+      schemaVersion: 1,
+      id: "44444444-4444-4444-8444-444444444444",
+      kind: "event",
+      revision: 1,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      sources: [],
+      data: { title: "坏数据" },
+    } as unknown as PublicRecord;
+    await db.records.bulkPut([valid, broken]);
+    await useCatalogStore.getState().load();
+    const loaded = useCatalogStore.getState().events;
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0]?.id).toBe(valid.id);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+    await db.records.clear();
+    await db.syncMeta.clear();
+  });
+});
 
 describe("search", () => {
   it("finds events by song title inside the setlist", () => {
