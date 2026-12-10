@@ -614,13 +614,14 @@ shasum -a 256 snapshot.ndjson.gz
 ```ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { manifestSchema } from "@nexttimeplayer/shared";
+import { manifestSchema, sha256Hex } from "@nexttimeplayer/shared";
 import { gunzip, parseNdjson, verifyBytes } from "../bytes";
 import { validateRows, assertSnapshotRows } from "../plan";
 import { stateHash } from "../hash";
 
-const fixtures = join(__dirname, "fixtures");
+const fixtures = fileURLToPath(new URL("fixtures", import.meta.url));
 const manifestBytes = new Uint8Array(readFileSync(join(fixtures, "manifest.json")));
 const snapshotBytes = new Uint8Array(readFileSync(join(fixtures, "snapshot.ndjson.gz")));
 
@@ -643,6 +644,25 @@ describe("golden path against catalog-r5", () => {
     const tampered = new Uint8Array(snapshotBytes);
     tampered[10] = (tampered[10] ?? 0) ^ 0xff;
     await expect(verifyBytes(tampered, manifest.snapshot)).rejects.toThrow();
+  });
+
+  it("pins the official r5 release literals", async () => {
+    const manifest = manifestSchema.parse(JSON.parse(new TextDecoder().decode(manifestBytes)));
+    expect(manifestBytes.byteLength).toBe(2259);
+    expect(snapshotBytes.byteLength).toBe(275449);
+    expect(await sha256Hex(snapshotBytes)).toBe(
+      "1cbbe746c48e0aedb9ff1e7bb9615af2d79bf279c6436aaab37562b16a21e7bc",
+    );
+    expect(manifest.stateSha256).toBe(
+      "973bb04cfc22b84a50a905f8da034fb49462125896d174a80a9f9eb810246045",
+    );
+    expect(manifest.recordCount).toBe(609);
+  });
+
+  it("rejects a size-mismatched descriptor", async () => {
+    const manifest = manifestSchema.parse(JSON.parse(new TextDecoder().decode(manifestBytes)));
+    const wrong = { ...manifest.snapshot, bytes: manifest.snapshot.bytes + 1 };
+    await expect(verifyBytes(snapshotBytes, wrong)).rejects.toThrow("size mismatch");
   });
 });
 ```
@@ -1413,6 +1433,7 @@ type PagesFunction = (context: {
   request: Request;
   env: unknown;
   next: () => Promise<Response>;
+  waitUntil: (promise: Promise<unknown>) => void;
 }) => Response | Promise<Response>;
 ```
 
@@ -1423,7 +1444,14 @@ import { createApiApp } from "@nexttimeplayer/api";
 
 const app = createApiApp();
 
-export const onRequest: PagesFunction = (context) => app.fetch(context.request);
+// 必须显式传入 executionCtx：Hono 的 c.executionCtx 在缺失时会抛错，
+// 导致边缘缓存回填的 waitUntil 静默丢失（响应返回后写入被运行时取消）。
+export const onRequest: PagesFunction = (context) =>
+  app.fetch(context.request, {}, {
+    waitUntil: (promise) => context.waitUntil(promise),
+    passThroughOnException: () => {},
+    props: {},
+  });
 ```
 
 `apps/web/src/lib/api.ts`：
@@ -1671,9 +1699,15 @@ describe("NtpDB", () => {
 
 ```ts
 import type { PublicRecord } from "@nexttimeplayer/shared";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useCatalogStore } from "../lib/catalogStore";
+import { db } from "../lib/db";
 import { formatEventDate, performanceTypeLabel } from "../lib/format";
 import { buildSearchIndex, searchEvents } from "../lib/search";
+
+vi.mock("../lib/sync", () => ({
+  syncNow: vi.fn(async () => ({ status: "throttled", releaseVersion: null })),
+}));
 
 const events = [
   {
@@ -1724,6 +1758,37 @@ const events = [
     },
   },
 ] as unknown as PublicRecord[];
+
+beforeEach(async () => {
+  await db.records.clear();
+  await db.syncMeta.clear();
+  await db.staging.clear();
+});
+
+describe("catalogStore", () => {
+  it("skips event rows whose data fails schema validation", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const valid = events[0]!;
+    const broken = {
+      schemaVersion: 1,
+      id: "44444444-4444-4444-8444-444444444444",
+      kind: "event",
+      revision: 1,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      sources: [],
+      data: { title: "坏数据" },
+    } as unknown as PublicRecord;
+    await db.records.bulkPut([valid, broken]);
+    await useCatalogStore.getState().load();
+    const loaded = useCatalogStore.getState().events;
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0]?.id).toBe(valid.id);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+    await db.records.clear();
+    await db.syncMeta.clear();
+  });
+});
 
 describe("search", () => {
   it("finds events by song title inside the setlist", () => {
@@ -1937,10 +2002,10 @@ export async function syncNow(_opts: { force?: boolean } = {}): Promise<SyncOutc
 `apps/web/src/lib/catalogStore.ts`：
 
 ```ts
-import type { EventRecord, PublicRecord } from "@nexttimeplayer/shared";
+import { eventRecordSchema, type EventRecord } from "@nexttimeplayer/shared";
 import type Fuse from "fuse.js";
 import { create } from "zustand";
-import { db, getSyncMeta } from "./db";
+import { DEFAULT_SYNC_META, db, getSyncMeta } from "./db";
 import { buildSearchIndex } from "./search";
 import { syncNow, type SyncOutcome } from "./sync";
 
@@ -1966,8 +2031,13 @@ export function getSearchIndex(): Fuse<EventRecord> | null {
 }
 
 async function loadEventsFromDb(): Promise<EventRecord[]> {
-  const rows = (await db.records.where("kind").equals("event").toArray()) as PublicRecord[];
-  const events = rows as unknown as EventRecord[];
+  const rows = await db.records.where("kind").equals("event").toArray();
+  const events: EventRecord[] = [];
+  for (const row of rows) {
+    const parsed = eventRecordSchema.safeParse(row);
+    if (parsed.success) events.push(parsed.data);
+    else console.warn(`跳过非法演出记录 ${row.id}：${parsed.error.issues[0]?.message ?? "schema 校验失败"}`);
+  }
   events.sort((a, b) => (b.data.time.date ?? "").localeCompare(a.data.time.date ?? ""));
   searchIndex = buildSearchIndex(events);
   return events;
@@ -1979,8 +2049,13 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   sync: { releaseVersion: null, lastSyncedAt: null, error: null, running: false },
 
   async load() {
-    const meta = await getSyncMeta();
-    const events = await loadEventsFromDb();
+    const meta = await getSyncMeta().catch(() => DEFAULT_SYNC_META);
+    let events: EventRecord[] = [];
+    try {
+      events = await loadEventsFromDb();
+    } catch (error) {
+      console.error("读取本地资料库失败", error);
+    }
     set({
       events,
       ready: true,
@@ -1992,24 +2067,35 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
       },
     });
     if (events.length === 0) await get().checkUpdates(true);
+    else await get().checkUpdates(false);
   },
 
   async checkUpdates(force = false) {
     set((state) => ({ sync: { ...state.sync, running: true } }));
-    const outcome: SyncOutcome = await syncNow({ force });
-    const meta = await getSyncMeta();
-    if (outcome.status === "updated") {
-      const events = await loadEventsFromDb();
-      set({ events });
+    let outcome: SyncOutcome;
+    try {
+      outcome = await syncNow({ force });
+    } catch (error) {
+      outcome = { status: "error", releaseVersion: null, error: error instanceof Error ? error.message : String(error) };
     }
-    set({
-      sync: {
-        releaseVersion: meta.releaseVersion,
-        lastSyncedAt: meta.lastSyncedAt,
-        error: outcome.status === "error" ? (outcome.error ?? "同步失败") : null,
-        running: false,
-      },
-    });
+    try {
+      const meta = await getSyncMeta();
+      if (outcome.status === "updated") {
+        set({ events: await loadEventsFromDb() });
+      }
+      set({
+        sync: {
+          releaseVersion: meta.releaseVersion,
+          lastSyncedAt: meta.lastSyncedAt,
+          error: outcome.status === "error" ? (outcome.error ?? "同步失败") : null,
+          running: false,
+        },
+      });
+    } catch (error) {
+      set((state) => ({
+        sync: { ...state.sync, running: false, error: error instanceof Error ? error.message : String(error) },
+      }));
+    }
   },
 }));
 ```
@@ -2048,6 +2134,7 @@ git commit -m "feat: Dexie 数据层与目录 store（搜索索引、标签格�
 import { sha256Hex, type PublicRecord } from "@nexttimeplayer/shared";
 import { stateHash } from "@nexttimeplayer/sync";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { catalogApi } from "../lib/api";
 import { db } from "../lib/db";
 
 const encoder = new TextEncoder();
@@ -2082,6 +2169,7 @@ function rec(id: string, revision: number): PublicRecord {
 
 const idA = "11111111-1111-4111-8111-111111111111";
 const idB = "22222222-2222-4222-8222-222222222222";
+const idC = "33333333-3333-4333-8333-333333333333";
 
 interface FakeRelease {
   channel: unknown;
@@ -2215,8 +2303,30 @@ describe("syncNow", () => {
   it("reports up-to-date without downloading when versions match", async () => {
     state.release = await buildRelease(1, [rec(idA, 1)]);
     await syncNow({ force: true });
+    vi.mocked(catalogApi.latest).mockClear();
+    vi.mocked(catalogApi.manifest).mockClear();
     const again = await syncNow({ force: true });
     expect(again.status).toBe("up-to-date");
+    expect(catalogApi.latest).toHaveBeenCalledTimes(1);
+    expect(catalogApi.manifest).not.toHaveBeenCalled();
+  });
+
+  it("self-heals a corrupted local base via snapshot fallback", async () => {
+    const v1Records = [rec(idA, 1), rec(idB, 1), rec(idC, 1)];
+    state.release = await buildRelease(1, v1Records);
+    await syncNow({ force: true });
+
+    await db.records.put(rec(idC, 99)); // 本地基座损坏，且该记录不在 v2 增量内
+
+    const v2Records = [rec(idA, 2), rec(idB, 1), rec(idC, 1)];
+    state.release = await buildRelease(2, v2Records, { version: 1, records: v1Records });
+    const outcome = await syncNow({ force: true });
+
+    expect(outcome.status).toBe("updated");
+    expect(outcome.releaseVersion).toBe(2);
+    expect((await db.records.get(idA))?.revision).toBe(2);
+    expect((await db.records.get(idC))?.revision).toBe(1);
+    expect((await db.syncMeta.get(1))?.lastError).toBeNull();
   });
 });
 ```
@@ -2248,6 +2358,7 @@ import {
   validateRows,
   verifyBytes,
 } from "@nexttimeplayer/sync";
+import Dexie from "dexie";
 import { catalogApi } from "./api";
 import { db, getSyncMeta, type SyncMeta } from "./db";
 
@@ -2278,8 +2389,13 @@ async function applyStagedRows(
     await db.staging.bulkPut(rows);
   });
   await db.transaction("rw", db.records, db.staging, db.syncMeta, async () => {
+    const staged = await db.staging.toArray();
+    const stagedHash = await Dexie.waitFor(stateHash(staged));
+    if (stagedHash !== stateSha) {
+      throw new Error(`staging modified concurrently: expected ${stateSha}, got ${stagedHash}`);
+    }
     await db.records.clear();
-    await db.records.bulkPut(await db.staging.toArray());
+    await db.records.bulkPut(staged);
     await db.staging.clear();
     await db.syncMeta.put({
       ...meta,
@@ -2295,6 +2411,16 @@ async function applyStagedRows(
 
 function decodeRows(plain: Uint8Array): PublicRecord[] {
   return validateRows(parseNdjson(new TextDecoder().decode(plain)));
+}
+
+type ManifestLike = Parameters<typeof pickPlan>[0];
+
+async function loadSnapshotRows(manifest: ManifestLike): Promise<PublicRecord[]> {
+  const gz = await catalogApi.snapshot(manifest.snapshot.sha256);
+  await verifyBytes(gz, manifest.snapshot);
+  const rows = decodeRows(await gunzip(gz));
+  assertSnapshotRows(rows, manifest);
+  return rows;
 }
 
 async function doSync({ force }: { force?: boolean }): Promise<SyncOutcome> {
@@ -2323,6 +2449,7 @@ async function doSync({ force }: { force?: boolean }): Promise<SyncOutcome> {
     }
 
     let rows: PublicRecord[];
+    let computed: string;
     if (plan.kind === "delta") {
       const base = await db.records.toArray();
       const gz = await catalogApi.delta(plan.delta.fromVersion, plan.delta.file.sha256);
@@ -2330,15 +2457,16 @@ async function doSync({ force }: { force?: boolean }): Promise<SyncOutcome> {
       const deltaRows = decodeRows(await gunzip(gz));
       assertDeltaRows(deltaRows, plan.delta);
       rows = mergeRows(base, deltaRows);
+      computed = await stateHash(rows);
+      if (computed !== manifest.stateSha256) {
+        // 本地基座可能已损坏（并发写坏等），增量必然复现同一错配；降级全量快照自愈一次
+        rows = await loadSnapshotRows(manifest);
+        computed = await stateHash(rows);
+      }
     } else {
-      const gz = await catalogApi.snapshot(manifest.snapshot.sha256);
-      await verifyBytes(gz, manifest.snapshot);
-      const snapshotRows = decodeRows(await gunzip(gz));
-      assertSnapshotRows(snapshotRows, manifest);
-      rows = snapshotRows;
+      rows = await loadSnapshotRows(manifest);
+      computed = await stateHash(rows);
     }
-
-    const computed = await stateHash(rows);
     if (computed !== manifest.stateSha256) {
       throw new Error(`state hash mismatch: expected ${manifest.stateSha256}, got ${computed}`);
     }
@@ -2346,8 +2474,9 @@ async function doSync({ force }: { force?: boolean }): Promise<SyncOutcome> {
     return { status: "updated", releaseVersion: manifest.releaseVersion };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await db.syncMeta.put({ ...meta, lastCheckedAt: now, lastError: message });
-    return { status: "error", releaseVersion: meta.releaseVersion, error: message };
+    const current = await getSyncMeta().catch(() => meta);
+    await db.syncMeta.put({ ...current, lastCheckedAt: now, lastError: message });
+    return { status: "error", releaseVersion: current.releaseVersion, error: message };
   }
 }
 ```
@@ -2790,12 +2919,17 @@ export function HomePage() {
   return (
     <div className="space-y-6">
       <SearchBox value={query} onChange={setQuery} />
+      {sync.error && events.length > 0 ? (
+        <p className="text-sm text-accent">资料库同步失败：{sync.error}（当前显示本地缓存内容）</p>
+      ) : null}
       {!ready ? (
         <EmptyState title="正在加载资料库…" />
-      ) : sync.error ? (
-        <EmptyState title="资料库同步失败" hint={sync.error} />
       ) : events.length === 0 ? (
-        <EmptyState title="资料库为空" hint="请检查网络后到设置页手动更新" />
+        sync.error ? (
+          <EmptyState title="资料库同步失败" hint={sync.error} />
+        ) : (
+          <EmptyState title="资料库为空" hint="请检查网络后到设置页手动更新" />
+        )
       ) : query.trim() ? (
         results.length === 0 ? (
           <EmptyState title="没有匹配的演出" hint="换个关键词试试：城市、场馆或歌名" />
@@ -3109,7 +3243,7 @@ pnpm dev
 - [ ] 时间轴按年份分组；筛选城市/类型/仅有 B站 视频生效
 - [ ] 详情页展示歌单分组、场次信息与视频外链
 - [ ] 设置页显示版本 r5 与上次同步时间；「检查更新」手动触发成功
-- [ ] 断网后刷新：列表/详情仍可浏览（数据来自 IndexedDB）
+- [ ] 断网且页面已打开时：列表/详情仍可浏览与操作（数据来自 IndexedDB；离线刷新依赖 Service Worker，属 M4）
 ````
 
 - [ ] **Step 4: 全量验证 + 提交**
@@ -3125,7 +3259,7 @@ git commit -m "chore: CI 流水线与 M1 开发/验收文档"
 git push
 ```
 
-真实网络冒烟（需人工执行并截图留档）：`pnpm dev:api` + `pnpm dev`，验证 `/api/catalog/latest` 返回 r5、首屏同步成功、595 场列表可浏览、tamper 用例已由集成测试覆盖。
+真实网络冒烟（需人工执行并截图留档）：`pnpm dev:api` + `pnpm dev`，验证 `/api/catalog/latest` 返回 r5、首屏同步成功、609 场列表可浏览、tamper 用例已由集成测试覆盖。
 
 ---
 
