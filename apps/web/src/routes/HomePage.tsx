@@ -21,12 +21,17 @@ export function HomePage() {
   return (
     <div className="space-y-6">
       <SearchBox value={query} onChange={setQuery} />
+      {sync.error && events.length > 0 ? (
+        <p className="text-sm text-accent">资料库同步失败：{sync.error}（当前显示本地缓存内容）</p>
+      ) : null}
       {!ready ? (
         <EmptyState title="正在加载资料库…" />
-      ) : sync.error ? (
-        <EmptyState title="资料库同步失败" hint={sync.error} />
       ) : events.length === 0 ? (
-        <EmptyState title="资料库为空" hint="请检查网络后到设置页手动更新" />
+        sync.error ? (
+          <EmptyState title="资料库同步失败" hint={sync.error} />
+        ) : (
+          <EmptyState title="资料库为空" hint="请检查网络后到设置页手动更新" />
+        )
       ) : query.trim() ? (
         results.length === 0 ? (
           <EmptyState title="没有匹配的演出" hint="换个关键词试试：城市、场馆或歌名" />

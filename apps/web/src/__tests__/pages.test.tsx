@@ -97,4 +97,16 @@ describe("pages", () => {
     renderAt("/settings");
     expect(await screen.findByText(/版本：r5/)).toBeInTheDocument();
   });
+
+  it("keeps recent events visible when background sync fails", async () => {
+    const { syncNow } = await import("../lib/sync");
+    vi.mocked(syncNow).mockResolvedValueOnce({
+      status: "error",
+      releaseVersion: null,
+      error: "网络不可用",
+    });
+    renderAt("/");
+    expect(await screen.findByText(/资料库同步失败：网络不可用/)).toBeInTheDocument();
+    expect(screen.getByText("长春站巡演")).toBeInTheDocument();
+  });
 });

@@ -130,7 +130,8 @@ async function doSync({ force }: { force?: boolean }): Promise<SyncOutcome> {
     return { status: "updated", releaseVersion: manifest.releaseVersion };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await db.syncMeta.put({ ...meta, lastCheckedAt: now, lastError: message });
-    return { status: "error", releaseVersion: meta.releaseVersion, error: message };
+    const current = await getSyncMeta().catch(() => meta);
+    await db.syncMeta.put({ ...current, lastCheckedAt: now, lastError: message });
+    return { status: "error", releaseVersion: current.releaseVersion, error: message };
   }
 }
