@@ -72,7 +72,7 @@ export function PlayerPage() {
         </div>
       </section>
       <section className="flex items-center justify-center gap-6">
-        <button type="button" aria-label="上一首" onClick={prev} className="text-xl">
+        <button type="button" aria-label="上一首" onClick={prev} className="min-h-11 min-w-11 text-xl">
           ⏮
         </button>
         <button
@@ -83,7 +83,7 @@ export function PlayerPage() {
         >
           {playing ? "⏸" : "▶"}
         </button>
-        <button type="button" aria-label="下一首" onClick={next} className="text-xl">
+        <button type="button" aria-label="下一首" onClick={next} className="min-h-11 min-w-11 text-xl">
           ⏭
         </button>
       </section>
