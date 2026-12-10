@@ -74,7 +74,7 @@ export function SettingsPage() {
           value={cookieInput}
           onChange={(e) => setCookieInput(e.currentTarget.value)}
           placeholder="粘贴 B站 Cookie（需包含 SESSDATA）"
-          className="w-full rounded-lg border border-line bg-surface px-3 py-2"
+          className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 py-2"
         />
         <div className="flex gap-2">
           <button
@@ -94,7 +94,7 @@ export function SettingsPage() {
         <p className="text-xs text-ink-2">
           Cookie 仅用于字幕请求，只发送至本站 Worker 的字幕接口（/api/bili/subtitles）；从不随贡献或统计上传；推荐自托管 Worker。
         </p>
-        <label className="flex items-center gap-2">
+        <label className="flex min-h-11 items-center gap-2">
           <input type="checkbox" checked={wakeLock} onChange={(e) => void toggleWakeLock(e.currentTarget.checked)} />
           歌词页保持屏幕常亮
         </label>
