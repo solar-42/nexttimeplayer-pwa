@@ -1,0 +1,124 @@
+import { Link } from "react-router";
+import { EmptyState } from "../components/EmptyState";
+import { coverColors } from "../lib/cover";
+import { formatClock, setlistMatchLabel } from "../lib/format";
+import { usePlayerStore } from "../lib/playerStore";
+
+export function PlayerPage() {
+  const queue = usePlayerStore((s) => s.queue);
+  const currentIndex = usePlayerStore((s) => s.currentIndex);
+  const playing = usePlayerStore((s) => s.playing);
+  const loading = usePlayerStore((s) => s.loading);
+  const position = usePlayerStore((s) => s.position);
+  const duration = usePlayerStore((s) => s.duration);
+  const error = usePlayerStore((s) => s.error);
+  const eventId = usePlayerStore((s) => s.eventId);
+  const eventTitle = usePlayerStore((s) => s.eventTitle);
+  const toggle = usePlayerStore((s) => s.toggle);
+  const next = usePlayerStore((s) => s.next);
+  const prev = usePlayerStore((s) => s.prev);
+  const seek = usePlayerStore((s) => s.seek);
+  const retry = usePlayerStore((s) => s.retry);
+  const playTrackAt = usePlayerStore((s) => s.playTrackAt);
+
+  const track = queue[currentIndex];
+  if (track === undefined) {
+    return <EmptyState title="还没有播放队列" hint="打开演出的详情页，点击「播放整场」" />;
+  }
+  const [from, to] = coverColors(track.eventId);
+  const seekValue = duration > 0 ? Math.min(position, duration) : 0;
+  return (
+    <article className="space-y-8">
+      <header className="flex items-center gap-3">
+        <Link to={eventId !== null ? `/events/${eventId}` : "/events"} className="shrink-0 text-sm text-accent">
+          ← 返回演出
+        </Link>
+        <span className="truncate text-sm text-ink-2">{eventTitle}</span>
+      </header>
+      <div
+        aria-hidden="true"
+        className="mx-auto aspect-square w-56 rounded-2xl border border-line shadow-lg"
+        style={{ background: `linear-gradient(135deg, ${from}, ${to})` }}
+      />
+      <section className="space-y-2 text-center">
+        <h1 className="font-serif-cn text-xl font-bold">{track.title}</h1>
+        <p className="text-sm text-ink-2">
+          {track.setlistMatch ? setlistMatchLabel(track.setlistMatch) : track.sourceLabel}
+        </p>
+        {loading ? <p className="text-xs text-accent">缓冲中…</p> : null}
+      </section>
+      {error !== null ? (
+        <section className="space-y-2 rounded-xl border border-line bg-surface p-3 text-center text-sm">
+          <p className="text-accent">{error}</p>
+          <button type="button" onClick={retry} className="rounded-lg border border-line px-3 py-1.5">
+            重试
+          </button>
+        </section>
+      ) : null}
+      <section className="space-y-1">
+        <input
+          type="range"
+          aria-label="拖动进度"
+          min={0}
+          max={duration > 0 ? duration : 0}
+          step={1}
+          value={seekValue}
+          onChange={(e) => seek(Number(e.currentTarget.value))}
+          className="w-full accent-[color:var(--ntp-accent)]"
+        />
+        <div className="flex justify-between text-xs text-ink-2">
+          <span>{formatClock(position)}</span>
+          <span>{formatClock(duration)}</span>
+        </div>
+      </section>
+      <section className="flex items-center justify-center gap-6">
+        <button type="button" aria-label="上一首" onClick={prev} className="text-xl">
+          ⏮
+        </button>
+        <button
+          type="button"
+          aria-label={playing ? "暂停" : "播放"}
+          onClick={toggle}
+          className="rounded-full bg-accent px-6 py-3 text-lg text-white"
+        >
+          {playing ? "⏸" : "▶"}
+        </button>
+        <button type="button" aria-label="下一首" onClick={next} className="text-xl">
+          ⏭
+        </button>
+      </section>
+      <a
+        href={track.sourceUrl}
+        target="_blank"
+        rel="noreferrer"
+        className="block text-center text-sm text-accent"
+      >
+        在 B站 看原视频 ↗
+      </a>
+      <section>
+        <h2 className="mb-2 font-serif-cn text-lg font-bold">播放队列</h2>
+        <ol className="space-y-1">
+          {queue.map((item, index) => (
+            <li key={`${item.trackKey}:${index}`}>
+              <button
+                type="button"
+                onClick={() => playTrackAt(index)}
+                className={
+                  index === currentIndex
+                    ? "w-full rounded-lg bg-surface px-3 py-2 text-left text-sm text-accent"
+                    : "w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-surface"
+                }
+              >
+                <span className="mr-2 inline-block w-6 text-right text-xs text-ink-2">{index + 1}</span>
+                {item.title}
+                {item.setlistMatch ? (
+                  <span className="ml-2 text-xs text-ink-2">歌单第 {item.setlistMatch.position} 首</span>
+                ) : null}
+              </button>
+            </li>
+          ))}
+        </ol>
+      </section>
+    </article>
+  );
+}
