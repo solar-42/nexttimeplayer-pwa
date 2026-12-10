@@ -13,6 +13,7 @@
 ## Global Constraints
 
 - Node ≥ 22（`engines` 强制），pnpm workspaces，TypeScript `strict: true`。
+- TypeScript 精确钉版 `5.7.2`（TS≥5.8 收紧 `BufferSource`，与计划逐字 `sha256Hex(bytes: ArrayBuffer | Uint8Array)` 签名不兼容；升级需同步适配 crypto.ts）——T1 审查裁定，记录于 SDD 台账。
 - 数据协议固定 fddm 发布协议 **v3**（`protocolVersion === 3`，`datasetId === "fddm"`）。
 - 哈希算法必须精确复刻 fddm 仓库脚本：
   - `recordHash = sha256_hex(utf8(JCS(record)))`（JCS = RFC 8785，npm `canonicalize`）
@@ -137,7 +138,7 @@ shasum -a 256 latest.json manifest.json
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "typescript": "^5.7.2",
+    "typescript": "5.7.2",
     "vitest": "^3.2.0",
     "eslint": "^9.29.0",
     "@eslint/js": "^9.29.0",
