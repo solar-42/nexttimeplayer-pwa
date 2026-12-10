@@ -1,4 +1,5 @@
 import { Link, useNavigate, useParams } from "react-router";
+import { ContributionPanel } from "../components/ContributionPanel";
 import { EmptyState } from "../components/EmptyState";
 import { EventTracks } from "../components/EventTracks";
 import { LinkList } from "../components/LinkList";
@@ -59,6 +60,7 @@ export function EventDetailPage() {
         </div>
         <LinkList links={data.links} />
       </section>
+      <ContributionPanel event={event} />
       <EventTracks event={event} />
       <p className="text-xs text-ink-2">
         记录 revision {event.revision} · 更新于 {event.updatedAt.slice(0, 10)}
