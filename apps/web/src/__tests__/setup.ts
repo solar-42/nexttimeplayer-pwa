@@ -14,4 +14,27 @@ globalThis.Blob = NodeBlob as unknown as typeof globalThis.Blob;
 globalThis.CompressionStream = NodeCompressionStream as unknown as typeof globalThis.CompressionStream;
 globalThis.DecompressionStream = NodeDecompressionStream as unknown as typeof globalThis.DecompressionStream;
 
+// Node 24 在全局暴露了一个没有方法的 localStorage 桩，且会屏蔽 jsdom 的真实 Storage；
+// 歌词偏好记忆等逻辑依赖可用的 Web Storage，这里补一份内存实现。
+if (typeof globalThis.localStorage?.clear !== "function") {
+  const store = new Map<string, string>();
+  const storage: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => {
+      store.clear();
+    },
+    getItem: (key) => store.get(key) ?? null,
+    key: (index) => [...store.keys()][index] ?? null,
+    removeItem: (key) => {
+      store.delete(key);
+    },
+    setItem: (key, value) => {
+      store.set(key, String(value));
+    },
+  };
+  globalThis.localStorage = storage;
+}
+
 afterEach(cleanup);
