@@ -60,6 +60,19 @@ export const DEFAULT_SYNC_META: SyncMeta = {
   lastError: null,
 };
 
+export const DEFAULT_SETTINGS: SettingRow = {
+  id: 1,
+  theme: "system",
+  biliCookie: null,
+  audioQuality: "high",
+  autoCacheOnWifi: true,
+  wakeLock: false,
+};
+
+export async function getSettings(): Promise<SettingRow> {
+  return (await db.settings.get(1)) ?? DEFAULT_SETTINGS;
+}
+
 export class NtpDB extends Dexie {
   records!: EntityTable<PublicRecord, "id">;
   staging!: EntityTable<PublicRecord, "id">;
