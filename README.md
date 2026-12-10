@@ -91,7 +91,7 @@ pnpm dev
 ## M5 部署配置
 
 - **GitHub OAuth App（署名通道，Device Flow）**：注册 OAuth App（无需回调地址），Client ID 写入 Pages 构建期环境变量 `VITE_GITHUB_CLIENT_ID`。
-- **GitHub App（无账号通道，服务端代提交）**：创建 GitHub App 并安装到 upstream 仓库，权限 Contents: write + Pull requests: write；配置 Worker Secrets `GITHUB_APP_ID`、`GITHUB_APP_PRIVATE_KEY`（PKCS8 PEM）。未配置时无账号提交返回 503 并提示使用 GitHub 通道。
-- **Cloudflare Turnstile**：site key → Pages 构建期环境变量 `VITE_TURNSTILE_SITE_KEY`；secret → Worker Secret `TURNSTILE_SECRET`。两侧独立缺省：未配置即跳过校验（本地/自托管构建可用）。
-- **KV 限流**：绑定 KV namespace 至 `RATE_LIMIT`；未绑定时跳过限流（fail-open）。
+- **GitHub App（无账号通道，服务端代提交）**：创建 GitHub App 并安装到 upstream 仓库，权限 Contents: write + Pull requests: write；配置 Pages 项目 Secrets `GITHUB_APP_ID`、`GITHUB_APP_PRIVATE_KEY`（PKCS8 PEM）。未配置时无账号提交返回 503 并提示使用 GitHub 通道。
+- **Cloudflare Turnstile**：site key → Pages 构建期环境变量 `VITE_TURNSTILE_SITE_KEY`；secret → Pages 项目 Secrets 的 `TURNSTILE_SECRET`。两侧独立缺省：未配置即跳过校验（本地/自托管构建可用）。
+- **KV 限流**：在 Pages 项目设置中绑定 KV namespace 至 `RATE_LIMIT`；未绑定时跳过限流（fail-open）。
 - **安全边界**：所有 `/api/gh/*` 端点无状态透传，不记录、不持久化 GitHub token、设备码与贡献正文；前端 token 仅存 Web Storage（`ntp.github.token`），绝不写入 IndexedDB 或日志。

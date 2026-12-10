@@ -47,6 +47,40 @@ const BOT_MESSAGES: Record<string, string> = {
   bot_not_configured: "本站未启用无账号提交，请使用 GitHub 通道",
 };
 
+// 校验码与 shared validateContributionRecords 保持一致，新增未知码走兜底文案。
+const STALE_VALIDATION_CODES: ReadonlySet<string> = new Set([
+  "revision_not_bumped",
+  "updated_at_mismatch",
+  "updated_at_backwards",
+  "sources_not_preserved",
+]);
+
+const VALIDATION_CODES: ReadonlySet<string> = new Set([
+  "id_mismatch",
+  "schema_version_changed",
+  "updated_at_invalid",
+  "source_record_invalid",
+  "field_not_allowed",
+  "links_invalid",
+  "link_not_allowed",
+  "mixed_scenarios",
+  "invalid_title",
+  "invalid_date",
+  "no_changes",
+  "source_id_mismatch",
+  "source_fields_mismatch",
+]);
+
+function validationMessage(code: string): string {
+  if (STALE_VALIDATION_CODES.has(code)) {
+    return `线上资料已更新，请刷新当前记录并重新同步后再编辑（${code}）`;
+  }
+  if (VALIDATION_CODES.has(code)) {
+    return `提交内容未通过校验，请检查修改后重试（${code}）`;
+  }
+  return `提交未通过校验（${code}）`;
+}
+
 export async function submitBotContribution(
   input: SubmitBotInput,
 ): Promise<{ prUrl: string; prNumber: number; branch: string }> {
@@ -80,7 +114,7 @@ export async function submitBotContribution(
     failure = {};
   }
   if (failure.error === "invalid_contribution" && failure.code !== undefined) {
-    throw new ContributionBotError(failure.code, res.status, `提交未通过校验（${failure.code}）`);
+    throw new ContributionBotError(failure.code, res.status, validationMessage(failure.code));
   }
   const code = failure.error ?? "unknown";
   throw new ContributionBotError(code, res.status, BOT_MESSAGES[code] ?? "提交失败，请稍后再试");

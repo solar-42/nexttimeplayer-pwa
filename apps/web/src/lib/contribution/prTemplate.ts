@@ -69,6 +69,9 @@ export function contributionPrBody(input: PrTemplateInput): string {
     "## 验证方式",
     "在 NextTimePlayer 演出详情页提交；字段白名单与统一 diff 已通过前端校验，本 PR 将由 CI 再次校验。",
     "",
+    "- [x] 未包含私人数据与未获分发依据的正文（提交前已在 App 内勾选确认）",
+    "- [x] App 内已做 schema 预校验；仓库 CI 将执行完整校验",
+    "",
     "## 贡献者声明",
   );
   if (input.channel === "bot") {

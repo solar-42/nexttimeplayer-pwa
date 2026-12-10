@@ -197,6 +197,8 @@ describe("prTemplate", () => {
     expect(body).toContain("巡演群公告截图");
     expect(body).toContain("佐证链接：https://example.com/notice");
     expect(body).toContain("## 验证方式");
+    expect(body).toContain("- [x] 未包含私人数据与未获分发依据的正文（提交前已在 App 内勾选确认）");
+    expect(body).toContain("- [x] App 内已做 schema 预校验；仓库 CI 将执行完整校验");
     expect(body).toContain("## 贡献者声明");
     expect(body).toContain("贡献者：@octocat（GitHub 账户提交）");
   });
@@ -213,6 +215,8 @@ describe("prTemplate", () => {
       attribution: "云村老张",
     });
     expect(body).toContain("- 新增视频链接：[全场录像](https://www.bilibili.com/video/BV1Md4y1T7VW/)");
+    expect(body).toContain("- [x] 未包含私人数据与未获分发依据的正文（提交前已在 App 内勾选确认）");
+    expect(body).toContain("- [x] App 内已做 schema 预校验；仓库 CI 将执行完整校验");
     expect(body).toContain("贡献者：云村老张（未验证）");
     const anonymous = contributionPrBody({
       scenario: "correction",

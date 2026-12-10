@@ -128,6 +128,9 @@ describe("ContributionPanel", () => {
     await user.click(screen.getByLabelText("我已确认以上内容真实准确"));
     await user.click(screen.getByRole("button", { name: "提交贡献" }));
     expect(await screen.findByText(/已有进行中的贡献/)).toBeInTheDocument();
+    const duplicateLink = screen.getByRole("link", { name: /PR #7/ });
+    expect(duplicateLink).toHaveAttribute("href", "https://github.com/solar-42/fddm/pull/7");
+    expect(duplicateLink).toHaveAttribute("target", "_blank");
 
     const fetchMock = vi.fn<typeof fetch>(async () =>
       Response.json(

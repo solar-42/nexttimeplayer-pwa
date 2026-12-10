@@ -19,6 +19,7 @@ import { submitBotContribution } from "../lib/contribution/submitBot";
 import { submitSignedContribution } from "../lib/contribution/submitGithub";
 import { turnstileSiteKey } from "../lib/contribution/turnstile";
 import type { ContributionRow } from "../lib/db";
+import { DeviceFlowConnect, type GithubSession } from "./DeviceFlowConnect";
 import { DiffView } from "./DiffView";
 import { TurnstileWidget } from "./TurnstileWidget";
 
@@ -108,6 +109,11 @@ function useOnline(): boolean {
 
 export function ContributionPanel({ event }: { event: EventRecord }) {
   const online = useOnline();
+  // 连接状态由 DeviceFlowConnect 通知；初始会话沿用已有令牌（旧版本连接过）
+  const [githubSession, setGithubSession] = useState<GithubSession | null>(() => {
+    const token = tokenStorage.read();
+    return token === null ? null : { token, login: null };
+  });
   const [tab, setTab] = useState<Tab>("correction");
   const [title, setTitle] = useState(event.data.title);
   const [date, setDate] = useState(event.data.time.date ?? "");
@@ -147,7 +153,7 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
     setDuplicate(null);
     setConfirmed(false);
     try {
-      const token = tokenStorage.read();
+      const token = githubSession?.token ?? null;
       let before = event;
       let baselineSha: string | null = null;
       let login: string | null = null;
@@ -219,7 +225,7 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
       });
       let result: { prUrl: string; prNumber: number; branch: string };
       if (preview.channel === "github") {
-        const token = tokenStorage.read();
+        const token = githubSession?.token ?? null;
         if (token === null || preview.login === null || preview.baselineSha === null) {
           throw new Error("登录状态已失效，请刷新后重试");
         }
@@ -287,6 +293,7 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
       <h2 className="font-serif-cn text-lg font-bold">贡献资料</h2>
       <p className="text-xs text-ink-2">发现资料有误或缺少现场视频？在这里提交修正，审核合并后将同步上线。</p>
       {!online ? <p className="text-sm text-accent">需要联网完成贡献</p> : null}
+      <DeviceFlowConnect online={online} onSessionChange={setGithubSession} />
       <div className="flex gap-2" role="tablist">
         {tabButton("correction", "资料纠错")}
         {tabButton("video", "补充视频")}
@@ -362,7 +369,13 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
           </label>
           {duplicate ? (
             <div className="space-y-2 rounded-lg border border-accent p-3 text-sm">
-              <p>该演出已有进行中的贡献 PR #{duplicate.prNumber}，仍要提交新的吗？</p>
+              <p>
+                该演出已有进行中的贡献{" "}
+                <a href={duplicate.prUrl} target="_blank" rel="noreferrer" className="text-accent">
+                  PR #{duplicate.prNumber}
+                </a>
+                ，仍要提交新的吗？
+              </p>
               <div className="flex gap-2">
                 <button
                   type="button"

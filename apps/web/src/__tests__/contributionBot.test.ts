@@ -95,7 +95,7 @@ describe("submitBotContribution", () => {
     });
   });
 
-  it("surfaces the validation code from invalid_contribution responses", async () => {
+  it("maps stale-record validation failures to a refresh prompt", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>(async () =>
@@ -105,7 +105,43 @@ describe("submitBotContribution", () => {
     await expect(submitBotContribution(INPUT)).rejects.toMatchObject({
       code: "revision_not_bumped",
       status: 422,
-      message: "提交未通过校验（revision_not_bumped）",
+      message: "线上资料已更新，请刷新当前记录并重新同步后再编辑（revision_not_bumped）",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () =>
+        Response.json({ error: "invalid_contribution", code: "sources_not_preserved" }, { status: 422 }),
+      ),
+    );
+    await expect(submitBotContribution(INPUT)).rejects.toMatchObject({
+      message: "线上资料已更新，请刷新当前记录并重新同步后再编辑（sources_not_preserved）",
+    });
+  });
+
+  it("maps other validation failures to a check-and-retry prompt", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () =>
+        Response.json({ error: "invalid_contribution", code: "field_not_allowed" }, { status: 422 }),
+      ),
+    );
+    await expect(submitBotContribution(INPUT)).rejects.toMatchObject({
+      code: "field_not_allowed",
+      status: 422,
+      message: "提交内容未通过校验，请检查修改后重试（field_not_allowed）",
+    });
+  });
+
+  it("keeps a generic fallback for unknown validation codes", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () =>
+        Response.json({ error: "invalid_contribution", code: "brand_new_code" }, { status: 422 }),
+      ),
+    );
+    await expect(submitBotContribution(INPUT)).rejects.toMatchObject({
+      code: "brand_new_code",
+      message: "提交未通过校验（brand_new_code）",
     });
   });
 
