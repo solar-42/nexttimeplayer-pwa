@@ -6,6 +6,7 @@ import {
   sha256Hex,
 } from "@nexttimeplayer/shared";
 import { Hono } from "hono";
+import { mountBiliRoutes } from "./bili";
 
 export interface ApiDeps {
   fetchUpstream?: typeof fetch;
@@ -77,6 +78,8 @@ export function createApiApp(deps: ApiDeps = {}): Hono {
     await next();
     c.res.headers.set("Access-Control-Allow-Origin", "*");
   });
+
+  mountBiliRoutes(app, { fetchUpstream });
 
   const waitUntilFor = (c: { executionCtx?: { waitUntil?: (p: Promise<unknown>) => void } }) =>
     (p: Promise<unknown>) => {
