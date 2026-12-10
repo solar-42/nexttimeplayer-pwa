@@ -369,7 +369,7 @@ checkSync(force?):
 | `--surface` | `#FFFFFF` | `#16161C` |
 | `--text` | `#1C1917` | `#F5F5F4` |
 | `--text-secondary` | `#57534E` | `#A8A29E` |
-| `--accent` | `#D97706` | `#F59E0B` |
+| `--accent` | `#B45309` | `#F59E0B` |
 | `--border` | `#E7E5E4` | `#26262E` |
 
 - 圆角：卡片 12px、按钮 pill；间距 4 基数；字号 12/14/16/18/22/28。

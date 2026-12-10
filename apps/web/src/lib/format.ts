@@ -1,3 +1,5 @@
+import type { TrackSetlistMatch } from "@nexttimeplayer/shared";
+
 const PERFORMANCE_TYPE_LABELS: Record<string, string> = {
   festival: "音乐节",
   commercial_gala: "商业晚会",
@@ -23,4 +25,18 @@ export function formatEventDate(date: string | null): string {
 
 export function yearOf(date: string | null): string {
   return date?.slice(0, 4) ?? "未知";
+}
+
+export function formatClock(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
+  const total = Math.floor(seconds);
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
+}
+
+export function setlistMatchLabel(match: TrackSetlistMatch): string {
+  return match.isAlternate
+    ? `另一版本 · 歌单第 ${match.position} 首`
+    : `歌单第 ${match.position} 首 · ${match.songTitle}`;
 }

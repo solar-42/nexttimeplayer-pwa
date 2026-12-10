@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link, NavLink } from "react-router";
 import { useCatalogStore } from "../lib/catalogStore";
+import { MiniPlayer } from "./MiniPlayer";
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
   isActive ? "font-medium text-accent" : "text-ink-2";
@@ -30,6 +31,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </nav>
       </header>
       <div className="mx-auto max-w-3xl p-4 pb-24">{children}</div>
+      <MiniPlayer />
     </div>
   );
 }
