@@ -3,7 +3,22 @@
   "private": true,
   "version": "0.1.0",
   "description": "基于 fddm 公共资料库的房东的猫现场演出 PWA 音频播放器",
-  "engines": {
-    "node": ">=22"
+  "packageManager": "pnpm@10.34.9",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "pnpm --filter web dev",
+    "dev:api": "pnpm --filter web dev:api",
+    "build": "pnpm --filter web build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "5.7.2",
+    "vitest": "^3.2.0",
+    "eslint": "^9.29.0",
+    "@eslint/js": "^9.29.0",
+    "typescript-eslint": "^8.34.0"
   }
 }
