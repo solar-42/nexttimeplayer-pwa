@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { BVID_RE, biliResolveResponseSchema, trackKeyOf } from "../index";
+import {
+  BVID_RE,
+  biliResolveResponseSchema,
+  biliSubtitleBodySchema,
+  biliSubtitlesResponseSchema,
+  trackKeyOf,
+} from "../index";
 
 const sample = {
   bvid: "BV1Md4y1T7VW",
@@ -32,5 +38,29 @@ describe("B站 resolve 契约", () => {
 
   it("joins track keys as bvid:cid", () => {
     expect(trackKeyOf("BV1Md4y1T7VW", "123456")).toBe("BV1Md4y1T7VW:123456");
+  });
+});
+
+describe("字幕契约", () => {
+  it("parses subtitle track lists and subtitle bodies", () => {
+    const tracks = biliSubtitlesResponseSchema.parse({
+      subtitles: [{ lan: "ai-zh", lanDoc: "中文（AI生成）", url: "https://i0.hdslb.com/bfs/subtitle/a.json" }],
+    });
+    expect(tracks.subtitles[0]?.lan).toBe("ai-zh");
+    const body = biliSubtitleBodySchema.parse({
+      body: [
+        { from: 0, to: 3.5, content: "第一句", location: 2 },
+        { from: 3.5, to: 7, content: "第二句" },
+      ],
+    });
+    // 上游多余字段被剥离
+    expect(body.body[0]).toEqual({ from: 0, to: 3.5, content: "第一句" });
+  });
+
+  it("rejects tracks with unusable urls and non-numeric timing", () => {
+    expect(() =>
+      biliSubtitlesResponseSchema.parse({ subtitles: [{ lan: "ai-zh", lanDoc: "", url: "notaurl" }] }),
+    ).toThrow();
+    expect(() => biliSubtitleBodySchema.parse({ body: [{ from: "0", to: 1, content: "x" }] })).toThrow();
   });
 });
