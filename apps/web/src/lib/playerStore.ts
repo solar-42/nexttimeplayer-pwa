@@ -193,6 +193,8 @@ function armWatchdog(token: number): void {
   watchdogTimer = setTimeout(() => {
     watchdogTimer = null;
     if (token !== loadToken) return;
+    // 数据已就绪（canplay 早于武装时清理落空，或清理与时序竞争）不得重启健康播放
+    if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
     if (!retried) {
       retried = true;
       audio.load();
@@ -259,13 +261,14 @@ async function loadCurrent(): Promise<void> {
   const quality = settings?.audioQuality ?? "high";
   audio.src = biliApi.streamUrl(track.bvid, track.cid, quality);
   audio.load();
+  // 看门狗必须在 await play() 之前武装：流卡住时 play() 的 promise 可能永不结算，
+  // 若在其后武装则看门狗永不触发，用户将一直停留在 loading
+  armWatchdog(token);
   try {
     await audio.play();
   } catch {
     // 自动播放被浏览器拦截时保持暂停，等待用户手势
   }
-  if (token !== loadToken) return;
-  armWatchdog(token);
 }
 
 audio.addEventListener("canplay", () => {

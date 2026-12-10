@@ -160,6 +160,42 @@ describe("播放降级与 Media Session", () => {
     await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
   });
 
+  it("degrades to the fallback error when play() never settles (stalled stream)", async () => {
+    PLAYER_TIMINGS.watchdogMs = 100;
+    // 覆盖 beforeEach 的 play mock：流卡住时 play() 的 promise 永不结算
+    vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(() => new Promise<void>(() => {}));
+    await usePlayerStore.getState().playEvent(event);
+    // play() 挂起期间看门狗仍须已武装：到点后对当前曲目再 audio.load() 一次
+    //（1 = beforeEach 的 stop()，2 = 初次装载，3 = 看门狗重试）
+    await vi.waitFor(() => expect(HTMLMediaElement.prototype.load).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2));
+    // 重试预算用尽后进入降级文案
+    await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
+  });
+
+  it("does not restart healthy playback when a late watchdog fires", async () => {
+    PLAYER_TIMINGS.watchdogMs = 100;
+    const audio = getPlayerAudio();
+    await usePlayerStore.getState().playEvent(event);
+    // 数据已就绪：先强制 readyState，确保即便定时器幸存，看门狗回调也会放行健康播放
+    Object.defineProperty(audio, "readyState", { configurable: true, get: () => HTMLMediaElement.HAVE_FUTURE_DATA });
+    try {
+      await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
+      // 模拟浏览器事件：play 置 playing=true；canplay 清 loading 并清掉看门狗
+      audio.dispatchEvent(new Event("play"));
+      audio.dispatchEvent(new Event("canplay"));
+      const loadCallsAfterStart = vi.mocked(HTMLMediaElement.prototype.load).mock.calls.length;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      // 曲目只装载一次：超过 watchdogMs 后不得重载、不得进入 error
+      expect(vi.mocked(HTMLMediaElement.prototype.load).mock.calls.length).toBe(loadCallsAfterStart);
+      expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+      expect(usePlayerStore.getState().error).toBeNull();
+      expect(usePlayerStore.getState().playing).toBe(true);
+    } finally {
+      Reflect.deleteProperty(audio, "readyState");
+    }
+  });
+
   it("retries once on an audio error event, then degrades and can retry manually", async () => {
     await usePlayerStore.getState().playEvent(event);
     await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1));
