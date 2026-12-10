@@ -1,7 +1,8 @@
 import type { BiliResolveResponse, EventRecord } from "@nexttimeplayer/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cacheTrack, getCachedMeta } from "../lib/audioCache";
 import { biliApi } from "../lib/bili";
-import { db } from "../lib/db";
+import { DEFAULT_SETTINGS, db } from "../lib/db";
 import { getPlayerAudio, PLAYER_TIMINGS, restoreQueueFromSession, usePlayerStore } from "../lib/playerStore";
 
 vi.mock("../lib/bili", () => {
@@ -23,6 +24,12 @@ vi.mock("../lib/bili", () => {
     },
   };
 });
+
+vi.mock("../lib/audioCache", () => ({
+  audioCacheKey: (bvid: string, cid: string) => `https://offline.local/audio/${bvid}/${cid}`,
+  getCachedMeta: vi.fn(async () => undefined),
+  cacheTrack: vi.fn(async () => ({})),
+}));
 
 const event: EventRecord = {
   schemaVersion: 1,
@@ -382,5 +389,51 @@ describe("并发播放与恢复桥接", () => {
     usePlayerStore.getState().toggle();
     await vi.waitFor(() => expect(getPlayerAudio().src).toContain("cid=222"));
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
+  });
+});
+
+describe("playerStore 离线缓存", () => {
+  it("plays from the offline cache key when the track is cached", async () => {
+    vi.mocked(getCachedMeta).mockResolvedValueOnce({
+      key: "https://offline.local/audio/BV1Md4y1T7VW/222",
+      bvid: "BV1Md4y1T7VW",
+      cid: "222",
+      title: "秋酿",
+      eventId: event.id,
+      bytes: 1,
+      cachedAt: 1,
+    });
+    await usePlayerStore.getState().playEvent(event, 0);
+    await vi.waitFor(() =>
+      expect(getPlayerAudio().src).toContain("https://offline.local/audio/BV1Md4y1T7VW/222"),
+    );
+  });
+
+  it("auto-caches the current track after the configured delay on Wi-Fi-like networks", async () => {
+    const original = PLAYER_TIMINGS.autoCacheMs;
+    PLAYER_TIMINGS.autoCacheMs = 20;
+    try {
+      await usePlayerStore.getState().playEvent(event, 0);
+      await vi.waitFor(() =>
+        expect(vi.mocked(cacheTrack)).toHaveBeenCalledWith(
+          expect.objectContaining({ bvid: "BV1Md4y1T7VW", cid: "222", eventId: event.id }),
+        ),
+      );
+    } finally {
+      PLAYER_TIMINGS.autoCacheMs = original;
+    }
+  });
+
+  it("skips auto-cache when the Wi-Fi auto-cache setting is off", async () => {
+    await db.settings.put({ ...DEFAULT_SETTINGS, autoCacheOnWifi: false });
+    const original = PLAYER_TIMINGS.autoCacheMs;
+    PLAYER_TIMINGS.autoCacheMs = 20;
+    try {
+      await usePlayerStore.getState().playEvent(event, 0);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(vi.mocked(cacheTrack)).not.toHaveBeenCalled();
+    } finally {
+      PLAYER_TIMINGS.autoCacheMs = original;
+    }
   });
 });

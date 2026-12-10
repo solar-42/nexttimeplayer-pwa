@@ -1,9 +1,11 @@
 import type { EventRecord, Track } from "@nexttimeplayer/shared";
 import { create } from "zustand";
+import { audioCacheKey, cacheTrack, getCachedMeta } from "./audioCache";
 import { biliApi, isBilibiliUrl } from "./bili";
 import { coverDataUrl } from "./cover";
-import { getSettings } from "./db";
+import { getSettings, type SettingRow } from "./db";
 import { buildQueue, type BiliSource } from "./matching";
+import { getNetworkInformation, isWifiLike } from "./network";
 
 const QUEUE_STORAGE_KEY = "ntp.playerQueue.v1";
 
@@ -48,6 +50,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const token = ++loadToken;
     lastEventRequest = event;
     audio.pause();
+    clearAutoCache();
     const biliUrl = event.data.links.find((link) => isBilibiliUrl(link.url))?.url ?? null;
     // 新播放意图入口即替换队列并清掉旧快照：解析失败时错误态仍能以本场演出为上下文
     set({
@@ -165,6 +168,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   stop() {
     clearWatchdog();
+    clearAutoCache();
     lastTrackKey = null;
     lastEventRequest = null;
     retried = false;
@@ -199,13 +203,14 @@ export function getPlayerAudio(): HTMLAudioElement {
 const FALLBACK_HINT = "部分网络或地区可能无法访问，去 B站 看原视频";
 
 // 导出仅供测试缩短 15s 时序
-export const PLAYER_TIMINGS = { watchdogMs: 15_000 };
+export const PLAYER_TIMINGS = { watchdogMs: 15_000, autoCacheMs: 10_000 };
 
 let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
 let loadToken = 0;
 let retried = false;
 let lastTrackKey: string | null = null;
 let lastEventRequest: EventRecord | null = null;
+let autoCacheTimer: ReturnType<typeof setTimeout> | null = null;
 
 function clearWatchdog(): void {
   if (watchdogTimer !== null) {
@@ -214,8 +219,28 @@ function clearWatchdog(): void {
   }
 }
 
+function clearAutoCache(): void {
+  if (autoCacheTimer !== null) {
+    clearTimeout(autoCacheTimer);
+    autoCacheTimer = null;
+  }
+}
+
+function scheduleAutoCache(track: Track, settings: SettingRow | null): void {
+  clearAutoCache();
+  if (settings === null || !settings.autoCacheOnWifi) return;
+  if (!isWifiLike(getNetworkInformation())) return;
+  autoCacheTimer = setTimeout(() => {
+    autoCacheTimer = null;
+    void cacheTrack({ bvid: track.bvid, cid: track.cid, title: track.title, eventId: track.eventId }).catch(
+      () => undefined,
+    );
+  }, PLAYER_TIMINGS.autoCacheMs);
+}
+
 function failPlayback(): void {
   clearWatchdog();
+  clearAutoCache();
   usePlayerStore.setState({ loading: false, playing: false, error: `播放失败：${FALLBACK_HINT}` });
 }
 
@@ -289,12 +314,18 @@ async function loadCurrent(): Promise<void> {
   updateMediaSession(track, state.eventTitle);
   const settings = await getSettings().catch(() => null);
   if (token !== loadToken) return;
+  const cached = await getCachedMeta(track.bvid, track.cid).catch(() => undefined);
+  if (token !== loadToken) return;
   const quality = settings?.audioQuality ?? "high";
-  audio.src = biliApi.streamUrl(track.bvid, track.cid, quality);
+  audio.src =
+    cached !== undefined
+      ? audioCacheKey(track.bvid, track.cid)
+      : biliApi.streamUrl(track.bvid, track.cid, quality);
   audio.load();
   // 看门狗必须在 await play() 之前武装：流卡住时 play() 的 promise 可能永不结算，
   // 若在其后武装则看门狗永不触发，用户将一直停留在 loading
   armWatchdog(token);
+  if (cached === undefined) scheduleAutoCache(track, settings);
   try {
     await audio.play();
   } catch (err) {
