@@ -164,7 +164,7 @@ export function SettingsPage() {
         <p className="text-ink-2">
           已缓存 {cacheRows.length} 首 · {formatBytes(totalCacheBytes)}
           {storageEstimate !== null
-            ? ` · 浏览器可用 ${formatBytes(storageEstimate.usage)} / ${formatBytes(storageEstimate.quota)}`
+            ? ` · 已用 ${formatBytes(storageEstimate.usage)} / 配额 ${formatBytes(storageEstimate.quota)}`
             : ""}
         </p>
         {overCap ? (
