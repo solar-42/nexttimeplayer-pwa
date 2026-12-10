@@ -1,5 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import "fake-indexeddb/auto";
+import { cleanup } from "@testing-library/react";
+import { afterEach } from "vitest";
 import { Blob as NodeBlob } from "node:buffer";
 import {
   CompressionStream as NodeCompressionStream,
@@ -11,3 +13,5 @@ import {
 globalThis.Blob = NodeBlob as unknown as typeof globalThis.Blob;
 globalThis.CompressionStream = NodeCompressionStream as unknown as typeof globalThis.CompressionStream;
 globalThis.DecompressionStream = NodeDecompressionStream as unknown as typeof globalThis.DecompressionStream;
+
+afterEach(cleanup);
