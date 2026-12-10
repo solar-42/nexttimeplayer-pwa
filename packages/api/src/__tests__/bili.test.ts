@@ -244,3 +244,64 @@ describe("bili stream", () => {
     expect((await app.request("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=1&q=ultra")).status).toBe(400);
   });
 });
+
+const wbiBody = JSON.stringify({
+  code: 0,
+  data: {
+    subtitle: {
+      subtitles: [
+        { lan: "ai-zh", lan_doc: "中文（AI生成）", subtitle_url: "//i0.hdslb.com/bfs/subtitle/a.json" },
+        { lan: "zh-CN", lan_doc: "中文（中国）", subtitle_url: "https://i0.hdslb.com/bfs/subtitle/b.json" },
+      ],
+    },
+  },
+});
+const wbiRoute: Route = {
+  match: (url) => url.includes("/x/player/wbi/v2"),
+  handle: () => new Response(wbiBody, { headers: { "Content-Type": "application/json" } }),
+};
+
+describe("bili subtitles", () => {
+  it("forwards the cookie header and normalizes protocol-relative urls", async () => {
+    const { fetch: upstream, calls } = routedFetch([wbiRoute]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request("/api/bili/subtitles?bvid=BV1Md4y1T7VW&cid=111", {
+      headers: { "X-Bili-Cookie": "SESSDATA=abc123" },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    const body = (await res.json()) as { subtitles: Array<{ lan: string; url: string }> };
+    expect(body.subtitles).toHaveLength(2);
+    expect(body.subtitles[0]?.url).toBe("https://i0.hdslb.com/bfs/subtitle/a.json");
+    const headers = calls[0]?.init?.headers as Record<string, string>;
+    expect(headers.Cookie).toBe("SESSDATA=abc123");
+  });
+
+  it("calls upstream without a cookie header when none is provided", async () => {
+    const { fetch: upstream, calls } = routedFetch([wbiRoute]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    await app.request("/api/bili/subtitles?bvid=BV1Md4y1T7VW&cid=111");
+    const headers = calls[0]?.init?.headers as Record<string, string>;
+    expect(headers.Cookie).toBeUndefined();
+  });
+
+  it("maps login-required (-101) to an empty track list", async () => {
+    const { fetch: upstream } = routedFetch([
+      { match: (url) => url.includes("/x/player/wbi/v2"), handle: () => new Response(JSON.stringify({ code: -101 })) },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request("/api/bili/subtitles?bvid=BV1Md4y1T7VW&cid=111");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ subtitles: [] });
+  });
+
+  it("validates params and maps upstream failures", async () => {
+    const { fetch: upstream } = routedFetch([
+      { match: (url) => url.includes("/x/player/wbi/v2"), handle: () => new Response("boom", { status: 500 }) },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    expect((await app.request("/api/bili/subtitles?bvid=nope&cid=111")).status).toBe(400);
+    expect((await app.request("/api/bili/subtitles?bvid=BV1Md4y1T7VW&cid=x")).status).toBe(400);
+    expect((await app.request("/api/bili/subtitles?bvid=BV1Md4y1T7VW&cid=111")).status).toBe(502);
+  });
+});

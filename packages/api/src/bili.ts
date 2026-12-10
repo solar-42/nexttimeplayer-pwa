@@ -1,6 +1,7 @@
 import {
   BVID_RE,
   biliResolveResponseSchema,
+  biliSubtitleTrackSchema,
   type BiliResolveResponse,
 } from "@nexttimeplayer/shared";
 import type { Hono } from "hono";
@@ -15,6 +16,7 @@ const UA =
 const UPSTREAM_HEADERS = { "User-Agent": UA, Referer: "https://www.bilibili.com/" };
 const RESOLVE_TTL_MS = 10 * 60 * 1000;
 const PLAYURL_URL = "https://api.bilibili.com/x/player/playurl";
+const WBI_V2_URL = "https://api.bilibili.com/x/player/wbi/v2";
 const CID_RE = /^\d+$/;
 const URL_TTL_CAP_MS = 10 * 60 * 1000;
 const URL_TTL_MARGIN_MS = 2 * 60 * 1000;
@@ -42,6 +44,15 @@ interface PlayurlJson {
   data?: {
     dash?: { audio?: Array<{ id?: number; baseUrl?: string; backupUrl?: string[] }> };
     durl?: Array<{ url?: string }>;
+  };
+}
+
+interface WbiV2Json {
+  code?: number;
+  data?: {
+    subtitle?: {
+      subtitles?: Array<{ lan?: string; lan_doc?: string; subtitle_url?: string }> | null;
+    } | null;
   };
 }
 
@@ -218,5 +229,40 @@ export function mountBiliRoutes(app: Hono, deps: BiliDeps = {}): void {
     }
     headers.set("Cache-Control", "no-store");
     return new Response(upstream.body, { status: upstream.status, headers });
+  });
+
+  app.get("/api/bili/subtitles", async (c) => {
+    const bvid = c.req.query("bvid") ?? "";
+    const cid = c.req.query("cid") ?? "";
+    if (!BVID_RE.test(bvid)) return jsonError(400, "invalid_bvid");
+    if (!CID_RE.test(cid)) return jsonError(400, "invalid_cid");
+    const cookie = c.req.header("x-bili-cookie") ?? null;
+    const headers: Record<string, string> = { ...UPSTREAM_HEADERS };
+    if (cookie !== null && cookie !== "") headers.Cookie = cookie;
+    let json: WbiV2Json;
+    try {
+      const res = await fetchUpstream(`${WBI_V2_URL}?bvid=${bvid}&cid=${cid}`, { headers });
+      if (!res.ok) return jsonError(502, "upstream_unavailable");
+      json = (await res.json()) as WbiV2Json;
+    } catch {
+      return jsonError(502, "upstream_unavailable");
+    }
+    // -101 = 未登录：游客常态，返回空轨列表交由客户端降级提示
+    if (json.code === -101) {
+      return Response.json({ subtitles: [] }, { headers: { "Cache-Control": "no-store" } });
+    }
+    if (json.code !== 0) return jsonError(502, "upstream_unavailable");
+    const subtitles: Array<{ lan: string; lanDoc: string; url: string }> = [];
+    for (const item of json.data?.subtitle?.subtitles ?? []) {
+      const raw = item.subtitle_url ?? "";
+      const url = raw.startsWith("//") ? `https:${raw}` : raw;
+      const parsed = biliSubtitleTrackSchema.safeParse({
+        lan: item.lan ?? "",
+        lanDoc: item.lan_doc ?? "",
+        url,
+      });
+      if (parsed.success) subtitles.push(parsed.data);
+    }
+    return Response.json({ subtitles }, { headers: { "Cache-Control": "no-store" } });
   });
 }
