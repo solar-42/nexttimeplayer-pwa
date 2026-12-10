@@ -1,8 +1,8 @@
-import type { EventRecord } from "@nexttimeplayer/shared";
+import type { BiliResolveResponse, EventRecord } from "@nexttimeplayer/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { biliApi } from "../lib/bili";
 import { db } from "../lib/db";
-import { getPlayerAudio, restoreQueueFromSession, usePlayerStore } from "../lib/playerStore";
+import { getPlayerAudio, PLAYER_TIMINGS, restoreQueueFromSession, usePlayerStore } from "../lib/playerStore";
 
 vi.mock("../lib/bili", () => {
   const fixture = {
@@ -50,6 +50,10 @@ const event: EventRecord = {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  usePlayerStore.getState().stop();
   await db.settings.clear();
   sessionStorage.clear();
   usePlayerStore.setState({
@@ -64,15 +68,10 @@ beforeEach(async () => {
     buffered: 0,
     error: null,
   });
-  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
-  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
-  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
 });
 
-afterEach(async () => {
-  // loadCurrent 是 fire-and-forget（播放源异步装载）。settings 读取按 IndexedDB 请求顺序结算，
-  // 这里追加一次读取，确保挂起的装载链在 mock 还原前完成，避免泄漏到真实 media API 或下一个用例。
-  await db.settings.get(1);
+afterEach(() => {
+  usePlayerStore.getState().stop();
   vi.restoreAllMocks();
 });
 
@@ -101,6 +100,8 @@ describe("playerStore", () => {
 
   it("toggles playback through the singleton audio element", async () => {
     await usePlayerStore.getState().playEvent(event);
+    // 播放源在 loadCurrent 中异步装载；等待 src 就绪，toggle 才会走 play/pause 分支
+    await vi.waitFor(() => expect(getPlayerAudio().src).toContain("cid=222"));
     vi.mocked(HTMLMediaElement.prototype.play).mockClear();
     usePlayerStore.getState().toggle();
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
@@ -144,5 +145,144 @@ describe("playerStore", () => {
     expect(state.queue).toHaveLength(2);
     expect(state.currentIndex).toBe(0);
     expect(vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length).toBe(playCalls);
+  });
+});
+
+describe("播放降级与 Media Session", () => {
+  afterEach(() => {
+    PLAYER_TIMINGS.watchdogMs = 15_000;
+  });
+
+  it("retries once after the watchdog and then surfaces a fallback error", async () => {
+    PLAYER_TIMINGS.watchdogMs = 20;
+    await usePlayerStore.getState().playEvent(event);
+    await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
+  });
+
+  it("retries once on an audio error event, then degrades and can retry manually", async () => {
+    await usePlayerStore.getState().playEvent(event);
+    await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1));
+    getPlayerAudio().dispatchEvent(new Event("error"));
+    await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2));
+    getPlayerAudio().dispatchEvent(new Event("error"));
+    await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
+    usePlayerStore.getState().retry();
+    expect(usePlayerStore.getState().error).toBeNull();
+    await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(3));
+  });
+
+  it("publishes media session metadata and handlers", async () => {
+    const handlers = new Map<string, (details: MediaSessionActionDetails) => void>();
+    Object.defineProperty(navigator, "mediaSession", {
+      configurable: true,
+      value: {
+        metadata: null,
+        setActionHandler: (action: string, handler: (details: MediaSessionActionDetails) => void) =>
+          handlers.set(action, handler),
+      },
+    });
+    class FakeMediaMetadata {
+      constructor(init: MediaMetadataInit) {
+        Object.assign(this, init as object);
+      }
+    }
+    (globalThis as { MediaMetadata?: unknown }).MediaMetadata = FakeMediaMetadata;
+    try {
+      await usePlayerStore.getState().playEvent(event);
+      const metadata = navigator.mediaSession.metadata as unknown as { title: string; artist: string; album: string };
+      expect(metadata.title).toBe("秋酿");
+      expect(metadata.artist).toBe("房东的猫");
+      expect(metadata.album).toBe("长春站巡演");
+      handlers.get("nexttrack")?.({ action: "nexttrack" } as MediaSessionActionDetails);
+      await vi.waitFor(() => expect(usePlayerStore.getState().currentIndex).toBe(1));
+    } finally {
+      Object.defineProperty(navigator, "mediaSession", { configurable: true, value: undefined });
+      (globalThis as { MediaMetadata?: unknown }).MediaMetadata = undefined;
+    }
+  });
+});
+
+describe("并发播放与恢复桥接", () => {
+  it("ignores a stale playEvent that resolves after a newer one", async () => {
+    const secondEvent: EventRecord = {
+      ...event,
+      id: "22222222-2222-4222-8222-222222222222",
+      data: {
+        ...event.data,
+        title: "第二场",
+        links: [{ label: "第二场全场", url: "https://www.bilibili.com/video/BV1xx411c7mD/", kind: "video" }],
+      },
+    };
+    const secondFixture: BiliResolveResponse = {
+      bvid: "BV1xx411c7mD",
+      title: "另一场",
+      desc: "",
+      duration: 100,
+      pages: [{ cid: "999", page: 1, part: "秋酿", duration: 100 }],
+    };
+    let resolveFirst!: (value: BiliResolveResponse) => void;
+    let resolveSecond!: (value: BiliResolveResponse) => void;
+    const firstDeferred = new Promise<BiliResolveResponse>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const secondDeferred = new Promise<BiliResolveResponse>((resolve) => {
+      resolveSecond = resolve;
+    });
+    // 第一次调用的 resolve 最后才结算，模拟旧请求晚到
+    vi.mocked(biliApi.resolve)
+      .mockImplementationOnce(() => firstDeferred)
+      .mockImplementationOnce(() => secondDeferred);
+
+    const first = usePlayerStore.getState().playEvent(event);
+    const second = usePlayerStore.getState().playEvent(secondEvent);
+    expect(biliApi.resolve).toHaveBeenCalledTimes(2);
+    resolveSecond(secondFixture);
+    await second;
+    resolveFirst({
+      bvid: "BV1Md4y1T7VW",
+      title: "长春站巡演全场",
+      desc: "",
+      duration: 600,
+      pages: [
+        { cid: "111", page: 1, part: "云烟成雨", duration: 300 },
+        { cid: "222", page: 2, part: "秋酿", duration: 300 },
+      ],
+    });
+    await first;
+
+    const state = usePlayerStore.getState();
+    expect(state.eventId).toBe(secondEvent.id);
+    expect(state.eventTitle).toBe("第二场");
+    expect(state.queue).toHaveLength(1);
+    expect(state.queue[0]?.cid).toBe("999");
+    await vi.waitFor(() => expect(getPlayerAudio().src).toContain("cid=999"));
+  });
+
+  it("loads the current track when toggling a restored queue without an audio source", async () => {
+    usePlayerStore.setState({
+      eventId: event.id,
+      eventTitle: event.data.title,
+      queue: [
+        {
+          trackKey: "BV1Md4y1T7VW:222",
+          bvid: "BV1Md4y1T7VW",
+          cid: "222",
+          page: 2,
+          title: "秋酿",
+          durationSeconds: 300,
+          eventId: event.id,
+          sourceIndex: 0,
+          sourceLabel: "长春站全场",
+          sourceUrl: "https://www.bilibili.com/video/BV1Md4y1T7VW/",
+          setlistMatch: null,
+        },
+      ],
+      currentIndex: 0,
+    });
+    expect(getPlayerAudio().getAttribute("src")).toBeNull();
+    usePlayerStore.getState().toggle();
+    await vi.waitFor(() => expect(getPlayerAudio().src).toContain("cid=222"));
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
   });
 });

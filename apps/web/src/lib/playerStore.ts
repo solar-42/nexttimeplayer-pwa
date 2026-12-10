@@ -1,6 +1,7 @@
 import type { EventRecord, Track } from "@nexttimeplayer/shared";
 import { create } from "zustand";
 import { biliApi, isBilibiliUrl } from "./bili";
+import { coverDataUrl } from "./cover";
 import { getSettings } from "./db";
 import { buildQueue, type BiliSource } from "./matching";
 
@@ -24,6 +25,7 @@ export interface PlayerState {
   prev: () => void;
   seek: (seconds: number) => void;
   stop: () => void;
+  retry: () => void;
 }
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
@@ -39,6 +41,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   error: null,
 
   async playEvent(event, sourceIndex) {
+    const token = loadToken;
     set({ loading: true, error: null });
     const biliLinks = event.data.links.filter((link) => isBilibiliUrl(link.url));
     const links = sourceIndex === undefined ? biliLinks : biliLinks.slice(sourceIndex, sourceIndex + 1);
@@ -53,6 +56,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         sources.push({ label: links[index]?.label ?? "", url: links[index]?.url ?? "", resolve: result.value });
       }
     });
+    // resolve 期间若有更新的 playEvent 或 stop() 提交过装载，本次结果已过期
+    if (token !== loadToken) return;
     if (sources.length === 0) {
       set({ loading: false, error: "视频信息解析失败，请稍后重试" });
       return;
@@ -78,6 +83,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   toggle() {
     const { currentIndex, queue } = get();
     if (currentIndex < 0 || queue[currentIndex] === undefined) return;
+    if (audio.getAttribute("src") === null) {
+      // 会话恢复后 audio 还没有播放源，先装载当前曲目而不是对空 src 调 play()
+      void loadCurrent();
+      return;
+    }
     if (audio.paused) void audio.play().catch(() => undefined);
     else audio.pause();
   },
@@ -117,7 +127,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     audio.currentTime = Math.min(Math.max(0, seconds), limit);
   },
 
+  retry() {
+    if (get().currentIndex < 0) return;
+    retried = false;
+    set({ error: null });
+    void loadCurrent();
+  },
+
   stop() {
+    clearWatchdog();
+    lastTrackKey = null;
+    retried = false;
+    loadToken += 1;
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
@@ -144,12 +165,96 @@ export function getPlayerAudio(): HTMLAudioElement {
   return audio;
 }
 
+const FALLBACK_HINT = "部分网络或地区可能无法访问，去 B站 看原视频";
+
+// 导出仅供测试缩短 15s 时序
+export const PLAYER_TIMINGS = { watchdogMs: 15_000 };
+
+let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+let loadToken = 0;
+let retried = false;
+let lastTrackKey: string | null = null;
+
+function clearWatchdog(): void {
+  if (watchdogTimer !== null) {
+    clearTimeout(watchdogTimer);
+    watchdogTimer = null;
+  }
+}
+
+function failPlayback(): void {
+  clearWatchdog();
+  usePlayerStore.setState({ loading: false, playing: false, error: `播放失败：${FALLBACK_HINT}` });
+}
+
+function armWatchdog(token: number): void {
+  clearWatchdog();
+  watchdogTimer = setTimeout(() => {
+    watchdogTimer = null;
+    if (token !== loadToken) return;
+    if (!retried) {
+      retried = true;
+      audio.load();
+      void audio.play().catch(() => undefined);
+      armWatchdog(token);
+      return;
+    }
+    failPlayback();
+  }, PLAYER_TIMINGS.watchdogMs);
+}
+
+function seekBy(offset: number): void {
+  usePlayerStore.getState().seek(audio.currentTime + offset);
+}
+
+function updateMediaSession(track: Track, eventTitle: string): void {
+  if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+  const session = navigator.mediaSession;
+  if (!session) return;
+  if (typeof MediaMetadata === "function") {
+    try {
+      const artwork = coverDataUrl(track.eventId);
+      session.metadata = new MediaMetadata({
+        title: track.title,
+        artist: "房东的猫",
+        album: eventTitle,
+        artwork: artwork === "" ? [] : [{ src: artwork, sizes: "512x512", type: "image/png" }],
+      });
+    } catch {
+      // 部分实现拒绝 dataURL artwork，不影响播放
+    }
+  }
+  const handlers: Array<[MediaSessionAction, MediaSessionActionHandler]> = [
+    ["play", () => { void audio.play().catch(() => undefined); }],
+    ["pause", () => audio.pause()],
+    ["previoustrack", () => usePlayerStore.getState().prev()],
+    ["nexttrack", () => usePlayerStore.getState().next()],
+    ["seekto", (details) => { if (typeof details.seekTime === "number") usePlayerStore.getState().seek(details.seekTime); }],
+    ["seekforward", (details) => seekBy(details.seekOffset ?? 10)],
+    ["seekbackward", (details) => seekBy(-(details.seekOffset ?? 10))],
+  ];
+  for (const [action, handler] of handlers) {
+    try {
+      session.setActionHandler(action, handler);
+    } catch {
+      // 不支持的动作忽略
+    }
+  }
+}
+
 async function loadCurrent(): Promise<void> {
   const state = usePlayerStore.getState();
   const track = state.queue[state.currentIndex];
   if (track === undefined) return;
+  if (track.trackKey !== lastTrackKey) {
+    lastTrackKey = track.trackKey;
+    retried = false;
+  }
+  const token = ++loadToken;
   usePlayerStore.setState({ loading: true, error: null, position: 0, buffered: 0, duration: track.durationSeconds });
+  updateMediaSession(track, state.eventTitle);
   const settings = await getSettings().catch(() => null);
+  if (token !== loadToken) return;
   const quality = settings?.audioQuality ?? "high";
   audio.src = biliApi.streamUrl(track.bvid, track.cid, quality);
   audio.load();
@@ -158,9 +263,12 @@ async function loadCurrent(): Promise<void> {
   } catch {
     // 自动播放被浏览器拦截时保持暂停，等待用户手势
   }
+  if (token !== loadToken) return;
+  armWatchdog(token);
 }
 
 audio.addEventListener("canplay", () => {
+  clearWatchdog();
   usePlayerStore.setState({ loading: false });
 });
 audio.addEventListener("loadedmetadata", () => {
@@ -181,6 +289,15 @@ audio.addEventListener("play", () => {
 });
 audio.addEventListener("pause", () => {
   usePlayerStore.setState({ playing: false });
+});
+audio.addEventListener("error", () => {
+  if (usePlayerStore.getState().currentIndex < 0) return;
+  if (!retried) {
+    retried = true;
+    void loadCurrent();
+    return;
+  }
+  failPlayback();
 });
 audio.addEventListener("ended", () => {
   usePlayerStore.getState().next();
