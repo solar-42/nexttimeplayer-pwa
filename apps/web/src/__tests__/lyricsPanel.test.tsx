@@ -113,6 +113,16 @@ describe("LyricsPanel", () => {
     expect(screen.getByRole("button", { name: "云烟成雨" })).toBeInTheDocument();
   });
 
+  it("retries fetching subtitles from the degradation view", async () => {
+    const user = userEvent.setup();
+    vi.mocked(biliApi.subtitles).mockResolvedValueOnce({ subtitles: [] });
+    render(<LyricsPanel track={trackA} />);
+    await screen.findByText("未获取到字幕");
+    expect(vi.mocked(biliApi.subtitles)).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "重试获取字幕" }));
+    await vi.waitFor(() => expect(vi.mocked(biliApi.subtitles)).toHaveBeenCalledTimes(2));
+  });
+
   it("differentiates a possibly expired cookie", async () => {
     await db.settings.put({ ...DEFAULT_SETTINGS, biliCookie: "SESSDATA=old" });
     vi.mocked(biliApi.subtitles).mockResolvedValueOnce({ subtitles: [] });

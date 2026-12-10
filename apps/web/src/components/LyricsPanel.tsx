@@ -164,6 +164,13 @@ export function LyricsPanel({ track }: { track: Track }) {
           ? "未获取到字幕，可能需要重新登录 B站 或该视频无字幕"
           : "未获取到字幕"}
       </p>
+      <button
+        type="button"
+        onClick={() => void fetchLyrics({ force: true })}
+        className="min-h-11 rounded-lg border border-line px-3 text-xs text-ink-2"
+      >
+        重试获取字幕
+      </button>
       {pages.length > 1 ? (
         <div className="space-y-1">
           <p className="text-xs font-medium text-ink-2">本视频分P列表</p>
