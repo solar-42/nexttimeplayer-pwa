@@ -32,13 +32,18 @@ export function MiniPlayer() {
             {track.setlistMatch ? setlistMatchLabel(track.setlistMatch) : track.sourceLabel}
           </p>
         </Link>
-        <button type="button" aria-label="上一首" onClick={prev} className="p-2 text-ink-2">
+        <button type="button" aria-label="上一首" onClick={prev} className="min-h-11 min-w-11 p-2 text-ink-2">
           ⏮
         </button>
-        <button type="button" aria-label={playing ? "暂停" : "播放"} onClick={toggle} className="p-2 text-lg">
+        <button
+          type="button"
+          aria-label={playing ? "暂停" : "播放"}
+          onClick={toggle}
+          className="min-h-11 min-w-11 p-2 text-lg"
+        >
           {playing ? "⏸" : "▶"}
         </button>
-        <button type="button" aria-label="下一首" onClick={next} className="p-2 text-ink-2">
+        <button type="button" aria-label="下一首" onClick={next} className="min-h-11 min-w-11 p-2 text-ink-2">
           ⏭
         </button>
       </div>
