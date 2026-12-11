@@ -1,3 +1,6 @@
+import { SelectField } from "./ui/SelectField";
+import { Switch } from "./ui/Switch";
+
 interface Filters {
   city: string;
   performanceType: string;
@@ -15,27 +18,21 @@ export function FilterBar({
   filters: Filters;
   onChange: (next: Filters) => void;
 }) {
-  const selectClass = "rounded-lg border border-line bg-surface px-2 py-1.5 text-sm";
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <select
-        className={selectClass}
-        value={filters.city}
-        onChange={(e) => onChange({ ...filters, city: e.target.value })}
-        aria-label="按城市筛选"
-      >
+    <div className="flex flex-wrap items-center gap-x-2 rounded-xl bg-surface px-3">
+      <SelectField label="按城市筛选" value={filters.city} onChange={(city) => onChange({ ...filters, city })}>
         <option value="">全部城市</option>
         {cities.map((city) => (
           <option key={city} value={city}>
             {city}
           </option>
         ))}
-      </select>
-      <select
-        className={selectClass}
+      </SelectField>
+      <span aria-hidden="true" className="h-5 w-px bg-line" />
+      <SelectField
+        label="按类型筛选"
         value={filters.performanceType}
-        onChange={(e) => onChange({ ...filters, performanceType: e.target.value })}
-        aria-label="按类型筛选"
+        onChange={(performanceType) => onChange({ ...filters, performanceType })}
       >
         <option value="">全部类型</option>
         {types.map((type) => (
@@ -43,15 +40,15 @@ export function FilterBar({
             {type}
           </option>
         ))}
-      </select>
-      <label className="flex items-center gap-1.5 text-sm text-ink-2">
-        <input
-          type="checkbox"
+      </SelectField>
+      <div className="ml-auto flex min-h-11 items-center gap-2">
+        <span className="text-subhead text-ink">仅有 B站 视频</span>
+        <Switch
           checked={filters.hasBilibili}
-          onChange={(e) => onChange({ ...filters, hasBilibili: e.target.checked })}
+          onChange={(hasBilibili) => onChange({ ...filters, hasBilibili })}
+          aria-label="仅有 B站 视频"
         />
-        仅有 B站 视频
-      </label>
+      </div>
     </div>
   );
 }
