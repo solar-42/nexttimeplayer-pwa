@@ -6,6 +6,7 @@ import {
   type BiliResolveResponse,
 } from "@nexttimeplayer/shared";
 import type { Hono } from "hono";
+import type { AppBindings } from "./env";
 
 export interface BiliDeps {
   fetchUpstream?: typeof fetch;
@@ -59,7 +60,7 @@ interface WbiV2Json {
 
 const bvidInText = (text: string): string | null => text.match(/BV[0-9A-Za-z]{10}/)?.[0] ?? null;
 
-export function mountBiliRoutes(app: Hono, deps: BiliDeps = {}): void {
+export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): void {
   const fetchUpstream = deps.fetchUpstream ?? fetch;
   const resolveCache = new Map<string, { expiresAt: number; value: BiliResolveResponse }>();
 

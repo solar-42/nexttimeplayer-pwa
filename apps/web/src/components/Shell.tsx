@@ -20,6 +20,9 @@ export function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/events" className={navClass}>
             全部演出
           </NavLink>
+          <NavLink to="/me/contributions" className={navClass}>
+            我的贡献
+          </NavLink>
           <NavLink to="/settings" className={navClass}>
             设置
           </NavLink>

@@ -4,7 +4,7 @@ const isBilibili = (url: string) => /bilibili\.com|b23\.tv/.test(url);
 
 export function LinkList({ links }: { links: RecordLink[] }) {
   if (links.length === 0) {
-    return <p className="text-sm text-ink-2">暂无关联视频，欢迎通过贡献补充（M5 提供入口）。</p>;
+    return <p className="text-sm text-ink-2">暂无关联视频，欢迎通过下方贡献面板补充。</p>;
   }
   return (
     <ul className="space-y-2">

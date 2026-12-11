@@ -46,6 +46,9 @@ export interface ContributionRow {
   prUrl: string;
   prNumber: number;
   status: string;
+  channel: "github" | "bot";
+  title: string;
+  targetRevision: number;
   createdAt: number;
   updatedAt: number;
 }

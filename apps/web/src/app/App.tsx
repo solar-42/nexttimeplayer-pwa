@@ -4,6 +4,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { Shell } from "../components/Shell";
 import { useCatalogStore } from "../lib/catalogStore";
 import { restoreQueueFromSession } from "../lib/playerStore";
+import { ContributionsPage } from "../routes/ContributionsPage";
 import { EventDetailPage } from "../routes/EventDetailPage";
 import { EventsPage } from "../routes/EventsPage";
 import { HomePage } from "../routes/HomePage";
@@ -25,6 +26,7 @@ export function AppRoutes() {
           <Route path="/events/:id" element={<EventDetailPage />} />
           <Route path="/player" element={<PlayerPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/me/contributions" element={<ContributionsPage />} />
         </Routes>
       </ErrorBoundary>
     </Shell>
