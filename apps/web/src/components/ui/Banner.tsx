@@ -14,7 +14,7 @@ export function Banner({
   className?: string;
 }) {
   return (
-    <div role={role} className={`flex items-center gap-3 rounded-xl bg-surface px-4 py-2.5 ${className}`}>
+    <div role={role} className={`flex items-center gap-3 rounded-xl bg-surface px-4 py-2.5 rise-in ${className}`}>
       {icon !== undefined ? (
         <span aria-hidden="true" className="flex shrink-0 text-accent">
           {icon}

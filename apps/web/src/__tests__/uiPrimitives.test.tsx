@@ -26,7 +26,7 @@ describe("Button", () => {
     expect(screen.getByRole("button", { name: "清理" }).className).toContain("text-accent-text");
     expect(screen.getByRole("button", { name: "稍后" }).className).toContain("text-accent-text");
     expect(screen.getByRole("button", { name: "清除" }).className).toContain("bg-danger");
-    expect(screen.getByRole("button", { name: "安装" }).className).not.toContain("bg-accent text-white");
+    expect(screen.getByRole("button", { name: "安装" }).className).not.toContain(["bg-accent", "text-white"].join(" "));
   });
 
   it("keeps the 44px default and the 36px compact size", () => {

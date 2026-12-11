@@ -35,7 +35,7 @@ export function DiffView({ scenario, changes, link }: DiffViewProps) {
                     line.type === "removed"
                       ? "text-ink-2 line-through"
                       : line.type === "added"
-                        ? "text-accent"
+                        ? "text-accent-text"
                         : "text-ink-2"
                   }
                 >

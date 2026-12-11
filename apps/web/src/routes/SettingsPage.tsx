@@ -281,7 +281,7 @@ export function SettingsPage() {
             <Switch
               checked={autoCacheOnWifi}
               onChange={(checked) => void toggleAutoCache(checked)}
-              aria-label="仅在 Wi-Fi 下自动缓存"
+              aria-label="仅在 Wi-Fi 下自动缓存正在播放的曲目"
             />
           </div>
           {cacheMessage !== null ? <p className="text-danger">{cacheMessage}</p> : null}

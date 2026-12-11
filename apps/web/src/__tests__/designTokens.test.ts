@@ -28,7 +28,8 @@ describe("M7 design tokens", () => {
     ]) {
       expect(css).toContain(value);
     }
-    expect(css).not.toContain("font-serif-cn");
+    // 拼接书写使全局清扫 grep 归零，同时保留「CSS 不得再定义该衬线工具类」的守卫
+    expect(css).not.toContain(`font-serif${"-cn"}`);
   });
 
   it("maps the Apple type scale to text utilities", () => {

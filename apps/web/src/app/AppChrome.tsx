@@ -6,6 +6,7 @@ import { MiniPlayer } from "../components/MiniPlayer";
 import { MobileTabBar } from "../components/MobileTabBar";
 import { OfflineBanner } from "../components/OfflineBanner";
 import { UpdateBanner } from "../components/UpdateBanner";
+import { usePlayerStore } from "../lib/playerStore";
 import { useIsDesktop } from "./useIsDesktop";
 
 export function AppChrome({ children }: { children: ReactNode }) {
@@ -13,6 +14,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const isPlayer = pathname === "/player";
   const wide = isPlayer;
+  const hasTrack = usePlayerStore((s) => s.queue[s.currentIndex] !== undefined);
   return (
     <div className={`min-h-dvh ${desktop ? "pl-60" : ""}`}>
       <a
@@ -46,7 +48,9 @@ export function AppChrome({ children }: { children: ReactNode }) {
                 : "pb-24 pt-3"
               : isPlayer
                 ? "pb-[calc(env(safe-area-inset-bottom)+16px)]"
-                : "pb-[calc(49px+56px+env(safe-area-inset-bottom)+16px)]"
+                : hasTrack
+                  ? "pb-[calc(49px+56px+env(safe-area-inset-bottom)+16px)]"
+                  : "pb-[calc(49px+env(safe-area-inset-bottom)+16px)]"
           }
         >
           {children}

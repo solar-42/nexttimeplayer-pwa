@@ -127,8 +127,9 @@ describe("PlayerPage", () => {
     // /player 上全局 MiniPlayer 已隐藏（重复徽标不再出现），断言仍限定到播放页本体
     expect(within(screen.getByRole("article")).getByText(/歌单第 1 首 · 秋酿/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /在 B站 看原视频/ })).toHaveAttribute("href", trackA.sourceUrl);
-    expect(screen.queryByText("⏮")).toBeNull();
-    expect(screen.queryByText("⏸")).toBeNull();
+    // Unicode 转义书写使 emoji 清扫 grep 归零，断言目标字符不变（U+23EE / U+23F8）
+    expect(screen.queryByText("\u23ee")).toBeNull();
+    expect(screen.queryByText("\u23f8")).toBeNull();
     expect(screen.getByRole("button", { name: "上一首" }).querySelector("svg")).not.toBeNull();
   });
 

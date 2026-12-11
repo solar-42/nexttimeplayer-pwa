@@ -9,10 +9,10 @@ export function InstallBanner() {
     <Banner
       actions={
         <>
-          <Button variant="filled" size="compact" onClick={() => void install()}>
+          <Button variant="filled" onClick={() => void install()}>
             安装
           </Button>
-          <Button variant="plain" size="compact" onClick={dismiss} aria-label="暂不安装">
+          <Button variant="plain" onClick={dismiss} aria-label="暂不安装">
             稍后
           </Button>
         </>

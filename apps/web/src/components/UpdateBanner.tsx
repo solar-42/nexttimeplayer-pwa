@@ -17,7 +17,7 @@ export function UpdateBanner() {
       <button
         type="button"
         onClick={() => handle?.applyUpdate()}
-        className="min-h-11 px-1 font-semibold text-accent-text underline"
+        className="inline-flex min-h-11 items-center px-1 font-semibold text-accent-text underline"
       >
         点击刷新
       </button>

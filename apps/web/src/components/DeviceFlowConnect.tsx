@@ -154,7 +154,7 @@ export function DeviceFlowConnect({ online, onSessionChange }: DeviceFlowConnect
               {copied ? "已复制" : "复制代码"}
             </button>
             <a
-              className={`${SECONDARY_CLASS} inline-flex items-center text-accent`}
+              className={`${SECONDARY_CLASS} inline-flex items-center text-accent-text`}
               href={grant.verificationUri}
               target="_blank"
               rel="noreferrer"
@@ -183,7 +183,7 @@ export function DeviceFlowConnect({ online, onSessionChange }: DeviceFlowConnect
         </div>
       )}
       {error ? (
-        <p role="alert" className="text-sm text-accent">
+        <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       ) : null}

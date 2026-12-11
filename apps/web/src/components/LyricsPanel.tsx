@@ -129,7 +129,7 @@ export function LyricsPanel({ track }: { track: Track }) {
             </button>
           </span>
         </div>
-        <div ref={scrollRef} className="h-64 overflow-y-auto text-center font-serif-cn">
+        <div ref={scrollRef} className="h-64 overflow-y-auto text-center">
           {result.lines.map((line, index) => (
             <button
               key={`${line.from}:${index}`}
@@ -137,7 +137,7 @@ export function LyricsPanel({ track }: { track: Track }) {
               aria-current={index === activeIndex ? "true" : undefined}
               onClick={() => seek(line.from)}
               className={`block min-h-11 w-full px-4 py-1.5 text-sm ${
-                index === activeIndex ? "font-medium text-accent" : "text-ink-2"
+                index === activeIndex ? "font-medium text-accent-text" : "text-ink-2"
               }`}
             >
               {line.content}
@@ -158,7 +158,7 @@ export function LyricsPanel({ track }: { track: Track }) {
   const setlistTitles =
     event?.data.setlist.flatMap((entry) => entry.parts.map((part) => part.title)).filter((t) => t !== "") ?? [];
   return (
-    <section aria-label="歌词降级" className="space-y-3 rounded-xl border border-line bg-surface p-4 text-center">
+    <section aria-label="歌词降级" className="space-y-3 rounded-xl bg-surface p-4 text-center">
       <p className="text-xs text-ink-2">
         {result.reason === "maybe-login"
           ? "未获取到字幕，可能需要重新登录 B站 或该视频无字幕"
@@ -181,7 +181,7 @@ export function LyricsPanel({ track }: { track: Track }) {
                 type="button"
                 onClick={() => playTrackAt(index)}
                 className={`min-h-11 rounded-lg border px-2 text-xs ${
-                  index === currentIndex ? "border-accent text-accent" : "border-line text-ink-2"
+                  index === currentIndex ? "border-accent text-accent-text" : "border-line text-ink-2"
                 }`}
               >
                 {item.title}
