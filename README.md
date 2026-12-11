@@ -101,11 +101,31 @@ pnpm dev
 
 ## 部署（Cloudflare Pages）
 
-### 1. 创建 Pages 项目
-- Cloudflare Dashboard → Workers & Pages → 创建 Pages 项目，连接本仓库。
-- 构建命令：`pnpm build:web`；构建输出目录：`apps/web/dist`。
-- Pages Functions 目录：`apps/web/functions`（自动识别）。
-- 环境变量与密钥在项目 Settings → Variables and Secrets 配置，重新部署后生效。
+### 1. 创建 Pages 项目与部署
+
+采用「在 `apps/web` 下构建 + Wrangler 直传产物」的方式（与本仓库 `apps/web/wrangler.toml` 的 `pages_build_output_dir = "./dist"` 一致）：
+
+1. 首次创建项目：Dashboard → Workers & Pages → 创建 Pages 项目；或执行 `pnpm --filter web exec wrangler pages project create nexttimeplayer-pwa`。
+2. 构建并部署——必须在 `apps/web` 目录下执行，Wrangler 按当前目录解析 `wrangler.toml`、`functions/` 与 `dist/`，`apps/web/functions/api/[[path]].ts` 会作为 Pages Functions 与静态产物一同上传，`/api/*` 同源路由由此提供：
+
+   ```sh
+   cd apps/web
+   pnpm build
+   pnpm exec wrangler pages deploy dist
+   ```
+
+3. 环境变量与密钥在项目 Settings → Variables and Secrets 配置，重新部署后生效（`VITE_` 变量在构建时注入，改动后需重新构建部署）。
+4. 部署后冒烟检查（`BASE` 换成部署域名）：
+
+   ```sh
+   BASE=https://<你的部署域名>
+   curl -sI "$BASE/" | grep -i content-security-policy   # 响应头含 CSP，且包含 media-src 'self' https://offline.local
+   curl -s -X POST "$BASE/api/gh/device-code" -H "Content-Type: application/json" -d '{}'   # 应返回 400 JSON（invalid_body）而非 404
+   curl -sI "$BASE/manifest.webmanifest"                 # 200，manifest 可取
+   curl -sI "$BASE/icons/icon-192.png"                   # 200，image/png（icon-512.png 与 apple-touch-icon.png 同理）
+   ```
+
+> 若改用 Dashboard「连接 Git」自动构建：项目根目录须设为 `apps/web`、构建输出目录设为 `dist`，`functions/` 才会落在项目根目录下被识别；本仓库推荐上述 Wrangler 直传方式。
 
 ### 2. 环境变量与密钥
 
@@ -114,32 +134,46 @@ pnpm dev
 | `VITE_GITHUB_CLIENT_ID` | 变量（构建时注入） | GitHub OAuth App 的 client id，Device Flow 用；无 client secret |
 | `GITHUB_APP_ID` | Secret | 机器人提交用 GitHub App 的 App ID |
 | `GITHUB_APP_PRIVATE_KEY` | Secret | GitHub App 私钥（PKCS#8 PEM） |
-| `VITE_TURNSTILE_SITE_KEY` | 变量（构建时注入） | Turnstile 站点 key；未配置时机器人通道隐藏 |
+| `VITE_TURNSTILE_SITE_KEY` | 变量（构建时注入） | Turnstile 站点 key；未配置时前端不展示机器人校验组件 |
 | `TURNSTILE_SECRET` | Secret | Turnstile 服务端校验密钥 |
 
 > `VITE_` 前缀变量在构建时写入前端产物；其余变量仅 Functions 运行时可见。
 
 ### 3. KV 与限流
-- 绑定 KV namespace，变量名 `RATE_LIMIT`，用于 `/api/gh/*` 与 `/api/bili/stream*` 的限流计数。
-- 限流规则（spec §12）：`/api/bili/stream*` 60 次/分钟/IP；`/api/gh/*` 20 次/分钟/IP；超出返回 429。
 
-### 4. GitHub OAuth App（署名路径，spec §8.1）
+- KV namespace：绑定变量名 `RATE_LIMIT`，**仅**用于 `/api/gh/contribute`（无账号代提交）的限流计数——每 IP 3 次/小时，键为 `contrib:{ip}`、TTL 3600；KV 未绑定或读写失败时按 fail-open 跳过（不阻塞贡献）。
+- `/api/gh/*`：20 次/分钟/IP 为**进程内内存**限流（尽力而为）——多实例不共享、实例重启清零，不走 KV。
+- `/api/bili/stream*`：代码层没有限流，需在 Cloudflare 侧配置边缘限流（见下一步）。
+
+### 4. Cloudflare 限流规则（edge，必须手动配置）
+
+`/api/bili/stream*` 的 60 次/分钟/IP（spec §12）没有代码实现，需在 Cloudflare 侧补齐：
+
+1. Dashboard → 你的域名 → Security → WAF → Rate limiting rules → Create rule。
+2. 表达式：`(http.request.uri.path matches "^/api/bili/stream")`。
+3. 参数：60 requests / 1 minute / per IP；缓解动作 Block（限流触发时返回 429）。
+4. 保存后在部署域名上短时间重复请求 stream 接口，确认被拦截。
+
+### 5. GitHub OAuth App（署名路径，spec §8.1）
 1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App。
 2. 名称 NextTimePlayer；Homepage URL 填部署域名；Authorization callback URL 可留空（Device Flow 不需要回调）。
 3. 创建后进入设置勾选 **Enable Device Flow**；不需要 Client Secret。
 4. 将 Client ID 配置为 `VITE_GITHUB_CLIENT_ID`。
 
-### 5. GitHub App（机器人路径）
+### 6. GitHub App（机器人路径）
 1. GitHub → Settings → Developer settings → GitHub Apps → New GitHub App。
 2. 权限：Repository contents → Read & write；Pull requests → Read & write；Metadata → Read-only。
 3. 安装到 `solar-42/fddm` 仓库。
 4. 生成私钥（PKCS#8 PEM），配置 `GITHUB_APP_ID` 与 `GITHUB_APP_PRIVATE_KEY`。
 
-### 6. Turnstile
-- Cloudflare Dashboard → Turnstile → 添加站点，获取 Site Key 与 Secret Key。
-- 配置 `VITE_TURNSTILE_SITE_KEY` 与 `TURNSTILE_SECRET`；两者缺一时机器人通道按设计隐藏。
+### 7. Turnstile
 
-### 7. 安全边界与响应头
+- Cloudflare Dashboard → Turnstile → 添加站点，获取 Site Key 与 Secret Key。
+- 未配置 site key（`VITE_TURNSTILE_SITE_KEY`）时前端不展示机器人校验组件：无账号代提交拿不到验证令牌，若服务端已配置 secret 则该通道提交必被拒绝（403 `turnstile_failed`）。
+- 服务端仅在配置 `TURNSTILE_SECRET` 时校验 Turnstile 令牌；secret 缺失时 `/api/gh/contribute` 跳过 Turnstile 校验（fail-open）。公网部署必须同时配置 site key 与 secret，否则无账号通道要么不可用、要么不受机器人校验保护。
+- 服务端无状态：贡献正文与 Turnstile 令牌不经服务端持久化（不写 KV、不写日志），仅内存透传至 Turnstile 校验接口与 GitHub API；KV 中只有 IP 限流计数键（见第 3 节）。
+
+### 8. 安全边界与响应头
 - 用户 B站 Cookie 仅存于浏览器本地 IndexedDB，请求只随 `/api/bili/subtitles` 发往B站；服务端 `no-store`、不落盘、不写日志。
 - GitHub 令牌仅存于 Web Storage（可选持久化），绝不记录日志、绝不写入 IndexedDB。
 - 运行时安全头由 `apps/web/public/_headers` 下发（spec §10 CSP）；`vite dev` 不应用 `_headers`，线上验证以响应头为准。
