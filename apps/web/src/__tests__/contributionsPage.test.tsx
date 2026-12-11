@@ -81,6 +81,9 @@ describe("ContributionsPage", () => {
     expect(await screen.findByText("已发布")).toBeInTheDocument();
     expect(screen.getByText("进行中")).toBeInTheDocument();
     expect(screen.getByText("已关闭")).toBeInTheDocument();
+    expect(screen.getByText("进行中").closest("[data-tone]")).toHaveAttribute("data-tone", "info");
+    expect(screen.getByText("已发布").closest("[data-tone]")).toHaveAttribute("data-tone", "neutral");
+    expect(screen.getByText("已关闭").closest("[data-tone]")).toHaveAttribute("data-tone", "danger");
   });
 
   it("refreshes open contributions on demand", async () => {

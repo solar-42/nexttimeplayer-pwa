@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { EmptyState } from "../components/EmptyState";
+import { PageHeader } from "../components/PageHeader";
+import { Badge, type BadgeTone } from "../components/ui/Badge";
+import { Button } from "../components/ui/Button";
+import { InsetGroup } from "../components/ui/InsetGroup";
 import { useCatalogStore } from "../lib/catalogStore";
 import {
   listContributions,
@@ -14,6 +18,13 @@ const STATUS_LABELS: Record<string, string> = {
   merged: "已合并 · 等待发布",
   published: "已发布",
   closed: "已关闭",
+};
+
+const STATUS_TONES: Record<string, BadgeTone> = {
+  pr_open: "info",
+  merged: "success",
+  published: "neutral",
+  closed: "danger",
 };
 
 export function ContributionsPage() {
@@ -54,53 +65,52 @@ export function ContributionsPage() {
     }
   }
 
-  if (!ready) return <p className="text-sm text-ink-2">加载中…</p>;
+  if (!ready) return <p className="text-subhead text-ink-2">加载中…</p>;
 
   return (
     <article className="space-y-4">
-      <header className="flex items-center justify-between gap-3">
-        <h1 className="font-serif-cn text-2xl font-bold">我的贡献</h1>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleRefresh()}
-          className="min-h-11 rounded-full border border-line px-4 text-sm disabled:opacity-50"
-        >
-          {busy ? "刷新中…" : "刷新状态"}
-        </button>
-      </header>
+      <PageHeader
+        title="我的贡献"
+        actions={
+          <div className="flex justify-end">
+            <Button variant="plain" disabled={busy} onClick={() => void handleRefresh()}>
+              {busy ? "刷新中…" : "刷新状态"}
+            </Button>
+          </div>
+        }
+      />
       {notice ? (
-        <p role="alert" className="text-sm text-accent">
+        <p role="alert" className="px-1 text-footnote text-danger">
           {notice}
         </p>
       ) : null}
       {rows.length === 0 ? (
         <EmptyState title="还没有贡献记录" hint="在演出详情页提交资料修正或视频补充后会显示在这里" />
       ) : (
-        <ul className="space-y-2">
+        <InsetGroup>
           {rows.map((row) => (
-            <li key={row.id} className="rounded-xl border border-line bg-surface p-3 text-sm">
+            <div key={row.id} className="space-y-1 px-4 py-3">
               <div className="flex items-center justify-between gap-2">
-                <p className="font-medium">{row.title}</p>
-                <span className="shrink-0 rounded bg-line px-1.5 py-0.5 text-xs text-ink-2">
+                <p className="min-w-0 truncate text-headline text-ink">{row.title}</p>
+                <Badge tone={STATUS_TONES[row.status] ?? "neutral"}>
                   {STATUS_LABELS[row.status] ?? row.status}
-                </span>
+                </Badge>
               </div>
-              <p className="mt-1 space-x-3 text-xs text-ink-2">
-                <span>
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-footnote text-ink-2">
+                <span className="tabular">
                   {row.channel === "github" ? "GitHub 署名" : "无账号代提交"} ·{" "}
                   {new Date(row.createdAt).toISOString().slice(0, 10)}
                 </span>
-                <a href={row.prUrl} target="_blank" rel="noreferrer" className="text-accent">
+                <a href={row.prUrl} target="_blank" rel="noreferrer" className="text-accent-text">
                   PR #{row.prNumber}
                 </a>
-                <Link to={`/events/${row.recordId}`} className="text-accent">
+                <Link to={`/events/${row.recordId}`} className="text-accent-text">
                   查看演出
                 </Link>
               </p>
-            </li>
+            </div>
           ))}
-        </ul>
+        </InsetGroup>
       )}
     </article>
   );
