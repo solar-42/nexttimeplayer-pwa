@@ -112,4 +112,51 @@ describe("外观主题", () => {
     });
     localStorage.clear();
   });
+
+  it("radiogroup 采用 roving tabindex，方向键循环、Home/End 聚焦并选中", async () => {
+    await db.settings.clear();
+    await db.settings.put({ ...DEFAULT_SETTINGS });
+    render(<SettingsPage />);
+    const group = screen.getByRole("radiogroup", { name: "主题" });
+    const system = await screen.findByRole("radio", { name: "跟随系统" });
+    const light = screen.getByRole("radio", { name: "浅色" });
+    const dark = screen.getByRole("radio", { name: "深色" });
+
+    // 仅选中项进入 Tab 序
+    expect(system).toHaveAttribute("tabindex", "0");
+    expect(light).toHaveAttribute("tabindex", "-1");
+    expect(dark).toHaveAttribute("tabindex", "-1");
+
+    system.focus();
+    fireEvent.keyDown(system, { key: "ArrowRight" });
+    await waitFor(() => expect(light).toHaveAttribute("aria-checked", "true"));
+    expect(light).toHaveAttribute("tabindex", "0");
+    expect(system).toHaveAttribute("tabindex", "-1");
+    expect(document.activeElement).toBe(light);
+
+    fireEvent.keyDown(light, { key: "ArrowRight" });
+    await waitFor(() => expect(dark).toHaveAttribute("aria-checked", "true"));
+    expect(document.activeElement).toBe(dark);
+
+    // 循环：最后一个再按右方向键回到第一个
+    fireEvent.keyDown(dark, { key: "ArrowRight" });
+    await waitFor(() => expect(system).toHaveAttribute("aria-checked", "true"));
+    expect(document.activeElement).toBe(system);
+
+    // 反向循环：第一个按左方向键跳到最后
+    fireEvent.keyDown(system, { key: "ArrowLeft" });
+    await waitFor(() => expect(dark).toHaveAttribute("aria-checked", "true"));
+    expect(document.activeElement).toBe(dark);
+
+    fireEvent.keyDown(dark, { key: "Home" });
+    await waitFor(() => expect(system).toHaveAttribute("aria-checked", "true"));
+    expect(document.activeElement).toBe(system);
+
+    fireEvent.keyDown(system, { key: "End" });
+    await waitFor(() => expect(dark).toHaveAttribute("aria-checked", "true"));
+    expect(document.activeElement).toBe(dark);
+    expect(group).toContainElement(dark);
+
+    localStorage.clear();
+  });
 });

@@ -16,6 +16,9 @@ export function Shell({ children }: { children: ReactNode }) {
     <div className="min-h-dvh">
       <a
         href="#main-content"
+        onClick={() => {
+          document.getElementById("main-content")?.focus();
+        }}
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:text-ink"
       >
         跳到主要内容
@@ -46,7 +49,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <OfflineBanner />
       <InstallBanner />
       <UpdateBanner />
-      <main id="main-content" className="mx-auto max-w-3xl p-4 pb-24">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-3xl p-4 pb-24">
         {children}
       </main>
       {pathname === "/player" ? null : <MiniPlayer />}

@@ -6,6 +6,7 @@
   --color-ink: var(--ntp-ink);
   --color-ink-2: var(--ntp-ink-2);
   --color-accent: var(--ntp-accent);
+  --color-on-accent: var(--ntp-on-accent);
   --color-line: var(--ntp-line);
   --font-serif-cn: "Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", serif;
 }
@@ -17,6 +18,7 @@
   --ntp-ink: #1c1917;
   --ntp-ink-2: #57534e;
   --ntp-accent: #b45309;
+  --ntp-on-accent: #ffffff;
   --ntp-line: #e7e5e4;
 }
 
@@ -29,6 +31,7 @@
     --ntp-ink: #f5f5f4;
     --ntp-ink-2: #a8a29e;
     --ntp-accent: #f59e0b;
+    --ntp-on-accent: #1c1917;
     --ntp-line: #26262e;
   }
 }
@@ -40,6 +43,7 @@
   --ntp-ink: #f5f5f4;
   --ntp-ink-2: #a8a29e;
   --ntp-accent: #f59e0b;
+  --ntp-on-accent: #1c1917;
   --ntp-line: #26262e;
 }
 

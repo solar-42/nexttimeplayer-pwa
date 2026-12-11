@@ -38,7 +38,7 @@ interface PreviewState {
 
 const INPUT_CLASS = "min-h-11 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm";
 const PRIMARY_CLASS =
-  "min-h-11 rounded-full bg-accent px-4 py-2 text-sm font-medium text-white disabled:opacity-50";
+  "min-h-11 rounded-full bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50";
 const UPSTREAM_REPO = "https://github.com/solar-42/fddm";
 
 function editRecordUrl(eventId: string): string {
@@ -267,7 +267,7 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
       aria-selected={tab === value}
       onClick={() => switchTab(value)}
       className={`min-h-11 rounded-full border px-4 text-sm ${
-        tab === value ? "border-accent bg-accent text-white" : "border-line text-ink-2"
+        tab === value ? "border-accent bg-accent text-on-accent" : "border-line text-ink-2"
       }`}
     >
       {label}

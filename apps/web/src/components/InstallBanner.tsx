@@ -10,7 +10,7 @@ export function InstallBanner() {
         <button
           type="button"
           onClick={() => void install()}
-          className="min-h-11 rounded-full bg-accent px-4 py-2 text-sm font-medium text-white"
+          className="min-h-11 rounded-full bg-accent px-4 py-2 text-sm font-medium text-on-accent"
         >
           安装
         </button>

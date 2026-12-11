@@ -12,7 +12,7 @@ interface DeviceFlowConnectProps {
 }
 
 const PRIMARY_CLASS =
-  "min-h-11 rounded-full bg-accent px-4 py-2 text-sm font-medium text-white disabled:opacity-50";
+  "min-h-11 rounded-full bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50";
 const SECONDARY_CLASS = "min-h-11 rounded-full border border-line px-4 py-2 text-sm";
 
 function errorCode(err: unknown): string | null {

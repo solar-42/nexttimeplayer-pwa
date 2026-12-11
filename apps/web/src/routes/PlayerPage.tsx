@@ -147,7 +147,7 @@ export function PlayerPage() {
           type="button"
           aria-label={playing ? "暂停" : "播放"}
           onClick={toggle}
-          className="rounded-full bg-accent px-6 py-3 text-lg text-white"
+          className="rounded-full bg-accent px-6 py-3 text-lg text-on-accent"
         >
           {playing ? "⏸" : "▶"}
         </button>

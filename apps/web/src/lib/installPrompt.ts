@@ -58,8 +58,13 @@ export function useInstallPrompt(): {
 
   const install = async () => {
     if (promptEvent === null) return;
-    await promptEvent.prompt();
-    setPromptEvent(null);
+    try {
+      await promptEvent.prompt();
+    } catch {
+      // 浏览器可能拒绝 prompt（缺少用户手势、已安装等）：吞掉拒绝避免未处理异常
+    } finally {
+      setPromptEvent(null);
+    }
   };
 
   const dismiss = () => {

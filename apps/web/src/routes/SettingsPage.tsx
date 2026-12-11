@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { CACHE_CAP_BYTES, cleanupOldest, deleteEvent, listCached } from "../lib/audioCache";
 import { useCatalogStore } from "../lib/catalogStore";
 import { db, getSettings, type AudioCacheMeta } from "../lib/db";
@@ -77,6 +77,30 @@ export function SettingsPage() {
     });
   };
 
+  // WAI-ARIA radiogroup 惯例：仅选中项 tabIndex=0，方向键/Home/End 移动焦点并选中
+  const themeButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onThemeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const currentIndex = THEME_OPTIONS.findIndex((option) => option.value === theme);
+    const lastIndex = THEME_OPTIONS.length - 1;
+    let nextIndex: number;
+    if (event.key === "ArrowRight") {
+      nextIndex = currentIndex >= lastIndex ? 0 : currentIndex + 1;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = currentIndex <= 0 ? lastIndex : currentIndex - 1;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = lastIndex;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    const nextOption = THEME_OPTIONS[nextIndex];
+    if (nextOption === undefined) return;
+    changeTheme(nextOption.value);
+    themeButtonRefs.current[nextIndex]?.focus();
+  };
+
   const toggleWakeLock = async (checked: boolean) => {
     setWakeLock(checked);
     const current = await getSettings();
@@ -122,17 +146,21 @@ export function SettingsPage() {
     <div className="space-y-6">
       <section className="space-y-2">
         <h2 className="font-serif-cn text-lg font-bold">外观</h2>
-        <div role="radiogroup" aria-label="主题" className="flex gap-2">
-          {THEME_OPTIONS.map((option) => (
+        <div role="radiogroup" aria-label="主题" className="flex gap-2" onKeyDown={onThemeKeyDown}>
+          {THEME_OPTIONS.map((option, index) => (
             <button
               key={option.value}
+              ref={(element) => {
+                themeButtonRefs.current[index] = element;
+              }}
               type="button"
               role="radio"
               aria-checked={theme === option.value}
+              tabIndex={theme === option.value ? 0 : -1}
               onClick={() => changeTheme(option.value)}
               className={
                 theme === option.value
-                  ? "min-h-11 rounded-full bg-accent px-4 py-2 text-sm font-medium text-white"
+                  ? "min-h-11 rounded-full bg-accent px-4 py-2 text-sm font-medium text-on-accent"
                   : "min-h-11 rounded-full border border-line bg-surface px-4 py-2 text-sm"
               }
             >
@@ -157,7 +185,7 @@ export function SettingsPage() {
           type="button"
           onClick={() => void checkUpdates(true)}
           disabled={sync.running}
-          className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+          className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50"
         >
           {sync.running ? "检查中…" : "检查更新"}
         </button>
@@ -178,7 +206,7 @@ export function SettingsPage() {
           <button
             type="button"
             onClick={() => void saveCookie()}
-            className="min-h-11 rounded-lg bg-accent px-4 text-sm font-medium text-white"
+            className="min-h-11 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent"
           >
             保存 Cookie
           </button>

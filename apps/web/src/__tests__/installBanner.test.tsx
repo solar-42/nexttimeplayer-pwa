@@ -26,6 +26,21 @@ describe("InstallBanner", () => {
     );
   });
 
+  it("prompt 被浏览器拒绝时不产生未处理错误，并清理安装事件", async () => {
+    const prompt = vi.fn(async () => {
+      throw new Error("prompt rejected");
+    });
+    render(<InstallBanner />);
+    act(() => dispatchBeforeInstallPrompt(prompt));
+    expect(await screen.findByText("安装到桌面，离线也能听现场录音")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "安装" }));
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1));
+    // install() 正常结束且事件被清理：横幅收起，不残留未处理的 rejection
+    await waitFor(() =>
+      expect(screen.queryByText("安装到桌面，离线也能听现场录音")).toBeNull(),
+    );
+  });
+
   it("点击稍后记住偏好，重新挂载不再出现", () => {
     render(<InstallBanner />);
     act(() => dispatchBeforeInstallPrompt(async () => undefined));
