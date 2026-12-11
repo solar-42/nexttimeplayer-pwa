@@ -4,7 +4,7 @@ import {
   type ContributionPlan,
   type EventRecord,
 } from "@nexttimeplayer/shared";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { githubAuth, tokenStorage } from "../lib/contribution/auth";
 import { getUpstreamEventFile } from "../lib/contribution/githubDirect";
@@ -19,6 +19,7 @@ import { submitBotContribution } from "../lib/contribution/submitBot";
 import { submitSignedContribution } from "../lib/contribution/submitGithub";
 import { turnstileSiteKey } from "../lib/contribution/turnstile";
 import type { ContributionRow } from "../lib/db";
+import { useOnline } from "../lib/network";
 import { DeviceFlowConnect, type GithubSession } from "./DeviceFlowConnect";
 import { DiffView } from "./DiffView";
 import { TurnstileWidget } from "./TurnstileWidget";
@@ -90,21 +91,6 @@ function Field({ id, label, children }: { id: string; label: string; children: R
       {children}
     </div>
   );
-}
-
-function useOnline(): boolean {
-  const [online, setOnline] = useState(() => navigator.onLine);
-  useEffect(() => {
-    const goOnline = () => setOnline(true);
-    const goOffline = () => setOnline(false);
-    window.addEventListener("online", goOnline);
-    window.addEventListener("offline", goOffline);
-    return () => {
-      window.removeEventListener("online", goOnline);
-      window.removeEventListener("offline", goOffline);
-    };
-  }, []);
-  return online;
 }
 
 export function ContributionPanel({ event }: { event: EventRecord }) {
