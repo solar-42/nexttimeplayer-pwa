@@ -22,9 +22,13 @@ export default defineConfig({
         display: "standalone",
         background_color: "#faf8f5",
         theme_color: "#faf8f5",
-        icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }],
+        icons: [
+          { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
+        ],
       },
-      injectManifest: { globPatterns: ["**/*.{js,css,html,svg,woff2}"] },
+      injectManifest: { globPatterns: ["**/*.{js,css,html,svg,png,woff2}"] },
     }),
   ],
   server: {

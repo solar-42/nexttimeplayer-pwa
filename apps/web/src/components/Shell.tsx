@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router";
 import { useCatalogStore } from "../lib/catalogStore";
+import { InstallBanner } from "./InstallBanner";
 import { MiniPlayer } from "./MiniPlayer";
 import { OfflineBanner } from "./OfflineBanner";
 import { UpdateBanner } from "./UpdateBanner";
@@ -43,6 +44,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </nav>
       </header>
       <OfflineBanner />
+      <InstallBanner />
       <UpdateBanner />
       <main id="main-content" className="mx-auto max-w-3xl p-4 pb-24">
         {children}
