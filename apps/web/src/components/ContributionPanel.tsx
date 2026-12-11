@@ -23,6 +23,7 @@ import { useOnline } from "../lib/network";
 import { DeviceFlowConnect, type GithubSession } from "./DeviceFlowConnect";
 import { DiffView } from "./DiffView";
 import { TurnstileWidget } from "./TurnstileWidget";
+import { Button } from "./ui/Button";
 
 type Tab = "correction" | "video";
 
@@ -36,9 +37,7 @@ interface PreviewState {
   link: { label: string; url: string } | null;
 }
 
-const INPUT_CLASS = "min-h-11 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm";
-const PRIMARY_CLASS =
-  "min-h-11 rounded-full bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50";
+const INPUT_CLASS = "min-h-11 w-full rounded-[10px] bg-fill px-3 py-2 text-body text-ink placeholder:text-ink-2";
 const UPSTREAM_REPO = "https://github.com/solar-42/fddm";
 
 function editRecordUrl(eventId: string): string {
@@ -266,8 +265,8 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
       role="tab"
       aria-selected={tab === value}
       onClick={() => switchTab(value)}
-      className={`min-h-11 rounded-full border px-4 text-sm ${
-        tab === value ? "border-accent bg-accent text-on-accent" : "border-line text-ink-2"
+      className={`min-h-11 rounded-full px-4 text-subhead ${
+        tab === value ? "bg-accent-fill font-semibold text-on-accent" : "bg-fill text-ink-2"
       }`}
     >
       {label}
@@ -275,10 +274,10 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
   );
 
   return (
-    <section className="space-y-3 rounded-xl border border-line p-4">
-      <h2 className="font-serif-cn text-lg font-bold">贡献资料</h2>
+    <section className="space-y-3 rounded-xl bg-surface p-4">
+      <h2 className="text-headline text-ink">贡献资料</h2>
       <p className="text-xs text-ink-2">发现资料有误或缺少现场视频？在这里提交修正，审核合并后将同步上线。</p>
-      {!online ? <p className="text-sm text-accent">需要联网完成贡献</p> : null}
+      {!online ? <p className="text-sm text-danger">需要联网完成贡献</p> : null}
       <DeviceFlowConnect online={online} onSessionChange={setGithubSession} />
       <div className="flex gap-2" role="tablist">
         {tabButton("correction", "资料纠错")}
@@ -323,11 +322,11 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
           <input id="contrib-evidence" className={INPUT_CLASS} value={evidenceUrl} disabled={!online} placeholder="https://…" onChange={(e) => setEvidenceUrl(e.target.value)} />
         </Field>
       ) : null}
-      <button type="button" className={PRIMARY_CLASS} disabled={!online || busy} onClick={() => void handlePreview()}>
+      <Button variant="filled" disabled={!online || busy} onClick={() => void handlePreview()}>
         预览变更
-      </button>
+      </Button>
       {error ? (
-        <p role="alert" className="text-sm text-accent">
+        <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       ) : null}
@@ -354,34 +353,33 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
             我已确认以上内容真实准确
           </label>
           {duplicate ? (
-            <div className="space-y-2 rounded-lg border border-accent p-3 text-sm">
+            <div className="space-y-2 rounded-lg border border-danger p-3 text-sm">
               <p>
                 该演出已有进行中的贡献{" "}
-                <a href={duplicate.prUrl} target="_blank" rel="noreferrer" className="text-accent">
+                <a href={duplicate.prUrl} target="_blank" rel="noreferrer" className="text-accent-text">
                   PR #{duplicate.prNumber}
                 </a>
                 ，仍要提交新的吗？
               </p>
               <div className="flex gap-2">
-                <button
-                  type="button"
-                  className={PRIMARY_CLASS}
+                <Button
+                  variant="filled"
                   onClick={() => {
                     setDuplicate(null);
                     void handleSubmit(true);
                   }}
                 >
                   仍然提交
-                </button>
-                <button type="button" className="min-h-11 rounded-full border border-line px-4 text-sm" onClick={() => setDuplicate(null)}>
+                </Button>
+                <Button variant="plain" onClick={() => setDuplicate(null)}>
                   取消
-                </button>
+                </Button>
               </div>
             </div>
           ) : (
-            <button type="button" className={PRIMARY_CLASS} disabled={submitDisabled} onClick={() => void handleSubmit()}>
+            <Button variant="filled" disabled={submitDisabled} onClick={() => void handleSubmit()}>
               {busy ? "提交中…" : "提交贡献"}
-            </button>
+            </Button>
           )}
         </div>
       ) : null}
@@ -389,25 +387,25 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
         <div className="space-y-1 rounded-lg border border-line bg-surface p-3 text-sm">
           <p>提交成功！PR #{success.prNumber} 已创建。</p>
           <p className="space-x-3">
-            <a href={success.prUrl} target="_blank" rel="noreferrer" className="text-accent">
+            <a href={success.prUrl} target="_blank" rel="noreferrer" className="text-accent-text">
               查看 PR
             </a>
-            <Link to="/me/contributions" className="text-accent">
+            <Link to="/me/contributions" className="text-accent-text">
               前往「我的贡献」
             </Link>
           </p>
         </div>
       ) : null}
-      <div className="space-y-1 border-t border-line pt-3 text-xs text-ink-2">
+      <div className="space-y-1 hairline-t pt-3 text-xs text-ink-2">
         <p>也可以直接在 GitHub 上操作：</p>
         <p className="space-x-3">
-          <a href={editRecordUrl(event.id)} target="_blank" rel="noreferrer" className="text-accent">
+          <a href={editRecordUrl(event.id)} target="_blank" rel="noreferrer" className="text-accent-text">
             在 GitHub 编辑本记录
           </a>
-          <a href={newRecordUrl(newRecordId)} target="_blank" rel="noreferrer" className="text-accent">
+          <a href={newRecordUrl(newRecordId)} target="_blank" rel="noreferrer" className="text-accent-text">
             新建记录
           </a>
-          <a href={issueUrl(event)} target="_blank" rel="noreferrer" className="text-accent">
+          <a href={issueUrl(event)} target="_blank" rel="noreferrer" className="text-accent-text">
             提交 Issue
           </a>
         </p>

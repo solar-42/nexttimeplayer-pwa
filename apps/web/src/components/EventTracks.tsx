@@ -5,6 +5,8 @@ import { biliApi, isBilibiliUrl } from "../lib/bili";
 import { formatBytes } from "../lib/format";
 import { buildQueue, type BiliSource } from "../lib/matching";
 import { useOnline } from "../lib/network";
+import { Badge } from "./ui/Badge";
+import { Button } from "./ui/Button";
 
 type RowStatus =
   | { kind: "cached" }
@@ -130,16 +132,11 @@ export function EventTracks({ event }: { event: EventRecord }) {
   return (
     <section>
       <div className="mb-2 flex items-center justify-between gap-3">
-        <h2 className="font-serif-cn text-lg font-bold">曲目与缓存</h2>
+        <h2 className="text-headline text-ink">曲目与缓存</h2>
         {tracks !== null && tracks.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => void cacheAll()}
-            disabled={!online}
-            className="min-h-11 rounded-full border border-line px-4 text-sm disabled:opacity-50"
-          >
+          <Button variant="plain" onClick={() => void cacheAll()} disabled={!online}>
             整场缓存
-          </button>
+          </Button>
         ) : null}
       </div>
       {tracks === null ? (
@@ -151,7 +148,7 @@ export function EventTracks({ event }: { event: EventRecord }) {
             // 解析失败且无缓存时错误提示已在上方，不再重复「没有可缓存的曲目」
             resolveError === null ? <p className="text-sm text-ink-2">没有可缓存的曲目</p> : null
           ) : (
-            <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+            <ul className="[&>li+li]:hairline-t rounded-xl bg-surface">
           {tracks.map((track) => {
             const key = audioCacheKey(track.bvid, track.cid);
             const row = status[key] ?? { kind: "absent" as const };
@@ -165,7 +162,7 @@ export function EventTracks({ event }: { event: EventRecord }) {
                 {row.kind === "cached" ? (
                   <span className="text-xs text-ink-2">已缓存</span>
                 ) : blocked ? (
-                  <span className="rounded-full bg-line px-2 py-0.5 text-xs text-ink-2">需联网</span>
+                  <Badge tone="neutral">需联网</Badge>
                 ) : row.kind === "caching" ? (
                   <span className="text-xs text-ink-2">
                     {row.total !== undefined && row.total > 0
@@ -174,18 +171,18 @@ export function EventTracks({ event }: { event: EventRecord }) {
                   </span>
                 ) : null}
                 {row.kind === "cached" ? (
-                  <button type="button" onClick={() => void removeOne(track)} className="min-h-11 px-2 text-xs text-ink-2">
+                  <Button variant="plain" className="min-h-11 px-2 text-caption text-ink-2" onClick={() => void removeOne(track)}>
                     删除
-                  </button>
+                  </Button>
                 ) : (
-                  <button
-                    type="button"
+                  <Button
+                    variant="plain"
+                    className="min-h-11 px-2 text-caption"
                     onClick={() => void cacheOne(track)}
                     disabled={row.kind === "caching" || !online}
-                    className="min-h-11 px-2 text-xs text-accent disabled:opacity-50"
                   >
                     缓存
-                  </button>
+                  </Button>
                 )}
               </li>
             );

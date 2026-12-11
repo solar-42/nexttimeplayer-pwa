@@ -1,10 +1,13 @@
-import { Link, useNavigate, useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { ContributionPanel } from "../components/ContributionPanel";
 import { EmptyState } from "../components/EmptyState";
 import { EventTracks } from "../components/EventTracks";
 import { LinkList } from "../components/LinkList";
+import { PageHeader } from "../components/PageHeader";
 import { SetlistPanel } from "../components/SetlistPanel";
 import { Skeleton } from "../components/Skeleton";
+import { Button } from "../components/ui/Button";
+import { InsetGroup } from "../components/ui/InsetGroup";
 import { isBilibiliUrl } from "../lib/bili";
 import { useCatalogStore } from "../lib/catalogStore";
 import { formatEventDate, performanceTypeLabel } from "../lib/format";
@@ -35,47 +38,43 @@ export function EventDetailPage() {
   const { data } = event;
   const hasBiliVideo = data.links.some((link) => isBilibiliUrl(link.url));
   return (
-    <article className="space-y-6">
-      <header className="space-y-2">
-        <Link to="/events" className="text-sm text-accent">
-          ← 返回时间轴
-        </Link>
-        <h1 className="font-serif-cn text-2xl font-bold leading-snug">{data.title}</h1>
-        <p className="text-sm text-ink-2">
+    <article className="space-y-5">
+      <PageHeader title={data.title} back={{ to: "/events", label: "时间轴" }} />
+      <header className="space-y-1 px-1">
+        <p className="text-footnote text-ink-2">
           {formatEventDate(data.time.date)} · {performanceTypeLabel(data.performanceType)} · {data.originalType}
         </p>
-        <p className="text-sm text-ink-2">
+        <p className="text-footnote text-ink-2">
           {[data.location.region, data.location.city, data.location.venue, data.location.address]
             .filter(Boolean)
             .join(" · ") || "地点未知"}
         </p>
       </header>
-      <section>
-        <h2 className="mb-2 font-serif-cn text-lg font-bold">歌单</h2>
-        <SetlistPanel entries={data.setlist} status={data.setlistStatus} />
-      </section>
-      <section>
-        <div className="mb-2 flex items-center justify-between gap-3">
-          <h2 className="font-serif-cn text-lg font-bold">现场视频</h2>
+      <InsetGroup title="歌单">
+        <div className="px-4 py-3">
+          <SetlistPanel entries={data.setlist} status={data.setlistStatus} />
+        </div>
+      </InsetGroup>
+      <InsetGroup title="现场视频">
+        <div className="space-y-3 px-4 py-3">
           {hasBiliVideo ? (
-            <button
-              type="button"
+            <Button
+              variant="filled"
               disabled={playerLoading}
               onClick={() => {
                 void playEvent(event);
                 navigate("/player");
               }}
-              className="min-h-11 rounded-full bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50"
             >
               播放整场
-            </button>
+            </Button>
           ) : null}
+          <LinkList links={data.links} />
         </div>
-        <LinkList links={data.links} />
-      </section>
+      </InsetGroup>
       <ContributionPanel event={event} />
       <EventTracks event={event} />
-      <p className="text-xs text-ink-2">
+      <p className="px-1 text-footnote text-ink-2">
         记录 revision {event.revision} · 更新于 {event.updatedAt.slice(0, 10)}
       </p>
     </article>

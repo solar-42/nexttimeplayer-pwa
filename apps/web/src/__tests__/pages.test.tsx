@@ -82,6 +82,7 @@ describe("pages", () => {
     expect(await screen.findByText("秋酿")).toBeInTheDocument();
     expect(screen.getByText("长春站全场")).toBeInTheDocument();
     expect(screen.getByText("B站")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "长春站巡演" })).toBeInTheDocument();
   });
 
   it("shows the data version in settings", async () => {

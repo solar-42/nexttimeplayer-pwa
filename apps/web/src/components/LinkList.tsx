@@ -1,25 +1,28 @@
 import type { RecordLink } from "@nexttimeplayer/shared";
+import { ArrowUpRight } from "./icons";
+import { Badge } from "./ui/Badge";
 
 const isBilibili = (url: string) => /bilibili\.com|b23\.tv/.test(url);
 
 export function LinkList({ links }: { links: RecordLink[] }) {
   if (links.length === 0) {
-    return <p className="text-sm text-ink-2">暂无关联视频，欢迎通过下方贡献面板补充。</p>;
+    return <p className="text-subhead text-ink-2">暂无关联视频，欢迎通过下方贡献面板补充。</p>;
   }
   return (
-    <ul className="space-y-2">
+    <ul className="[&>li+li]:hairline-t">
       {links.map((link) => (
         <li key={link.url}>
           <a
             href={link.url}
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm hover:border-accent"
+            className="flex min-h-11 items-center gap-2 py-2 text-body text-ink hover:bg-fill"
           >
-            <span className="shrink-0 rounded bg-line px-1.5 py-0.5 text-xs text-ink-2">
+            <Badge tone={isBilibili(link.url) ? "info" : "neutral"}>
               {isBilibili(link.url) ? "B站" : "外链"}
-            </span>
-            <span className="truncate">{link.label}</span>
+            </Badge>
+            <span className="min-w-0 flex-1 truncate">{link.label}</span>
+            <ArrowUpRight size={17} className="shrink-0 text-ink-3" />
           </a>
         </li>
       ))}
