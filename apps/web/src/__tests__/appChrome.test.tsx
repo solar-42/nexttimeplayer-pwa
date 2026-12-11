@@ -96,6 +96,16 @@ describe("AppChrome 响应式外壳", () => {
     expect(mini.compareDocumentPosition(tabBar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("omits the mini player padding when the queue is empty", async () => {
+    stubViewport(false);
+    usePlayerStore.setState({ queue: [], currentIndex: -1 });
+    renderAt("/");
+    const main = await screen.findByRole("main");
+    expect(main).toHaveAttribute("id", "main-content");
+    expect(main.className).not.toContain("56px");
+    expect(main.className).toContain("49px");
+  });
+
   it("hides the tab bar and mini player on the full player route", async () => {
     stubViewport(false);
     renderAt("/player");
