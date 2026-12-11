@@ -9,6 +9,7 @@
     "dev": "pnpm --filter web dev",
     "dev:api": "pnpm --filter web dev:api",
     "build": "pnpm --filter web build",
+    "build:web": "pnpm --filter web build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint ."

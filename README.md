@@ -6,11 +6,12 @@
 
 ## 状态
 
-M1 数据层已合入 main；M2 播放层、M3 歌词层、M4 离线/PWA 层与 M5 贡献层已完成，待真机冒烟。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
+M1 数据层已合入 main；M2 播放层、M3 歌词层、M4 离线/PWA 层、M5 贡献层与 M6 打磨已完成，待真机冒烟。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
 
 - ✅ M3 歌词层：Cookie 设置、字幕轨、歌词视图、降级（2026-12-10）
 - ✅ M4 离线层：Service Worker 外壳与音频缓存、存储治理、PWA 更新提示（2026-12-11）
 - ✅ M5 贡献层：双通道路径（GitHub 署名 / 无账号 Worker 代提交）、详情页贡献面板、我的贡献（2026-12-11）
+- ✅ M6 打磨：双主题三态、无障碍（跳转链接/焦点环/地标/减弱动效）、离线横幅、骨架屏与缓冲环、安装引导与 PNG 图标、CSP 与部署文档（2026-12-11）
 
 ## 架构概览
 
@@ -88,10 +89,57 @@ pnpm dev
 - [ ] 离线：断网时贡献面板显示「需要联网完成贡献」且按钮禁用
 - [ ] 限流：短时间大量提交触发「提交过于频繁，请稍后再试」（KV 未绑定时跳过）
 
-## M5 部署配置
+## M6 验收清单（手动，桌面 + 真机各一轮）
+- [ ] Lighthouse（Chrome 隐身窗口、https 域名）PWA 可安装为绿色；Manifest 中 192/512 图标均成功加载。
+- [ ] 通过页面横幅或浏览器菜单安装为应用；安装完成后横幅不再出现。
+- [ ] 系统深浅色切换时跟随生效；设置 → 外观切换浅色/深色后刷新仍保持。
+- [ ] 断网出现顶部「离线模式」条，恢复网络后消失；已缓存演出可离线播放。
+- [ ] 首次加载与直达详情页时显示骨架屏，不再闪「没有符合条件的演出 / 未找到该演出」。
+- [ ] 弱网播放时显示缓冲环（「缓冲中…」）。
+- [ ] 纯键盘可完成：跳过导航 → 搜索 → 打开演出 → 播放整场；焦点环全程可见。
+- [ ] 线上响应头含 CSP；Turnstile、B站播放、字幕与贡献提交在 CSP 下均正常。
 
-- **GitHub OAuth App（署名通道，Device Flow）**：注册 OAuth App（无需回调地址），Client ID 写入 Pages 构建期环境变量 `VITE_GITHUB_CLIENT_ID`。
-- **GitHub App（无账号通道，服务端代提交）**：创建 GitHub App 并安装到 upstream 仓库，权限 Contents: write + Pull requests: write；配置 Pages 项目 Secrets `GITHUB_APP_ID`、`GITHUB_APP_PRIVATE_KEY`（PKCS8 PEM）。未配置时无账号提交返回 503 并提示使用 GitHub 通道。
-- **Cloudflare Turnstile**：site key → Pages 构建期环境变量 `VITE_TURNSTILE_SITE_KEY`；secret → Pages 项目 Secrets 的 `TURNSTILE_SECRET`。两侧独立缺省：未配置即跳过校验（本地/自托管构建可用）。
-- **KV 限流**：在 Pages 项目设置中绑定 KV namespace 至 `RATE_LIMIT`；未绑定时跳过限流（fail-open）。
-- **安全边界**：所有 `/api/gh/*` 端点无状态透传，不记录、不持久化 GitHub token、设备码与贡献正文；前端 token 仅存 Web Storage（`ntp.github.token`），绝不写入 IndexedDB 或日志。
+## 部署（Cloudflare Pages）
+
+### 1. 创建 Pages 项目
+- Cloudflare Dashboard → Workers & Pages → 创建 Pages 项目，连接本仓库。
+- 构建命令：`pnpm build:web`；构建输出目录：`apps/web/dist`。
+- Pages Functions 目录：`apps/web/functions`（自动识别）。
+- 环境变量与密钥在项目 Settings → Variables and Secrets 配置，重新部署后生效。
+
+### 2. 环境变量与密钥
+
+| 名称 | 类型 | 说明 |
+| --- | --- | --- |
+| `VITE_GITHUB_CLIENT_ID` | 变量（构建时注入） | GitHub OAuth App 的 client id，Device Flow 用；无 client secret |
+| `GITHUB_APP_ID` | Secret | 机器人提交用 GitHub App 的 App ID |
+| `GITHUB_APP_PRIVATE_KEY` | Secret | GitHub App 私钥（PKCS#8 PEM） |
+| `VITE_TURNSTILE_SITE_KEY` | 变量（构建时注入） | Turnstile 站点 key；未配置时机器人通道隐藏 |
+| `TURNSTILE_SECRET` | Secret | Turnstile 服务端校验密钥 |
+
+> `VITE_` 前缀变量在构建时写入前端产物；其余变量仅 Functions 运行时可见。
+
+### 3. KV 与限流
+- 绑定 KV namespace，变量名 `RATE_LIMIT`，用于 `/api/gh/*` 与 `/api/bili/stream*` 的限流计数。
+- 限流规则（spec §12）：`/api/bili/stream*` 60 次/分钟/IP；`/api/gh/*` 20 次/分钟/IP；超出返回 429。
+
+### 4. GitHub OAuth App（署名路径，spec §8.1）
+1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App。
+2. 名称 NextTimePlayer；Homepage URL 填部署域名；Authorization callback URL 可留空（Device Flow 不需要回调）。
+3. 创建后进入设置勾选 **Enable Device Flow**；不需要 Client Secret。
+4. 将 Client ID 配置为 `VITE_GITHUB_CLIENT_ID`。
+
+### 5. GitHub App（机器人路径）
+1. GitHub → Settings → Developer settings → GitHub Apps → New GitHub App。
+2. 权限：Repository contents → Read & write；Pull requests → Read & write；Metadata → Read-only。
+3. 安装到 `solar-42/fddm` 仓库。
+4. 生成私钥（PKCS#8 PEM），配置 `GITHUB_APP_ID` 与 `GITHUB_APP_PRIVATE_KEY`。
+
+### 6. Turnstile
+- Cloudflare Dashboard → Turnstile → 添加站点，获取 Site Key 与 Secret Key。
+- 配置 `VITE_TURNSTILE_SITE_KEY` 与 `TURNSTILE_SECRET`；两者缺一时机器人通道按设计隐藏。
+
+### 7. 安全边界与响应头
+- 用户 B站 Cookie 仅存于浏览器本地 IndexedDB，请求只随 `/api/bili/subtitles` 发往B站；服务端 `no-store`、不落盘、不写日志。
+- GitHub 令牌仅存于 Web Storage（可选持久化），绝不记录日志、绝不写入 IndexedDB。
+- 运行时安全头由 `apps/web/public/_headers` 下发（spec §10 CSP）；`vite dev` 不应用 `_headers`，线上验证以响应头为准。
