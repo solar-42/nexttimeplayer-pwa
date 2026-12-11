@@ -61,8 +61,8 @@ beforeEach(async () => {
   localStorage.clear();
   document.documentElement.removeAttribute("data-theme");
   document.head.innerHTML =
-    '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf8f5">' +
-    '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0b0f">';
+    '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F2F2F7">' +
+    '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">';
   await db.settings.clear();
 });
 
@@ -83,14 +83,14 @@ describe("applyTheme", () => {
     stubMatchMedia(false);
     applyTheme("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(themeColorContents()).toEqual(["#0b0b0f", "#0b0b0f"]);
+    expect(themeColorContents()).toEqual(["#000000", "#000000"]);
   });
 
   it("强制浅色在深色系统下仍解析为浅色", () => {
     stubMatchMedia(true);
     applyTheme("light");
     expect(document.documentElement.dataset.theme).toBe("light");
-    expect(themeColorContents()).toEqual(["#faf8f5", "#faf8f5"]);
+    expect(themeColorContents()).toEqual(["#F2F2F7", "#F2F2F7"]);
   });
 
   it("跟随系统时移除 data-theme", () => {
@@ -131,7 +131,7 @@ describe("bootstrapTheme", () => {
     localStorage.setItem("ntp.theme", "dark");
     bootstrapTheme();
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(themeColorContents()).toEqual(["#0b0b0f", "#0b0b0f"]);
+    expect(themeColorContents()).toEqual(["#000000", "#000000"]);
   });
 });
 
@@ -166,12 +166,12 @@ describe("handleSystemThemeChange", () => {
     expect(getCurrentPreference()).toBe("system");
     system.setMatches(true);
     handleSystemThemeChange();
-    expect(themeColorContents()).toEqual(["#0b0b0f", "#0b0b0f"]);
+    expect(themeColorContents()).toEqual(["#000000", "#000000"]);
     applyTheme("dark");
     system.setMatches(false);
     handleSystemThemeChange();
     expect(getCurrentPreference()).toBe("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(themeColorContents()).toEqual(["#0b0b0f", "#0b0b0f"]);
+    expect(themeColorContents()).toEqual(["#000000", "#000000"]);
   });
 });

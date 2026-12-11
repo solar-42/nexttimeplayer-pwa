@@ -5,8 +5,8 @@ export type ResolvedTheme = "light" | "dark";
 
 const THEME_CACHE_KEY = "ntp.theme";
 const THEME_COLORS: Record<ResolvedTheme, string> = {
-  light: "#faf8f5",
-  dark: "#0b0b0f",
+  light: "#F2F2F7",
+  dark: "#000000",
 };
 
 export const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
