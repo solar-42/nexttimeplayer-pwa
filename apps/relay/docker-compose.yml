@@ -1,0 +1,13 @@
+services:
+  relay:
+    build: .
+    image: ntp-bili-relay:latest
+    container_name: ntp-bili-relay
+    restart: unless-stopped
+    environment:
+      RELAY_KEY: "<替换为 openssl rand -hex 24 生成的值>"
+    ports:
+      - "8789:8789"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true

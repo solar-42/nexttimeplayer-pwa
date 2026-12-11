@@ -215,30 +215,28 @@ RELAY_KEY=devkey pnpm --filter @nexttimeplayer/relay start
 
 `apps/relay` 为零依赖 Node 服务（需 Node ≥ 22），仅转发白名单主机（`api.bilibili.com`、`b23.tv`、`www.bilibili.com`、`*.hdslb.com`），手动逐跳校验重定向，用户 Cookie 只发往 `api.bilibili.com`，不写任何请求日志。
 
-1. 在常开设备（Mac / NAS / 软路由）上启动中转，并记住 `RELAY_KEY`：
+1. 在常开设备上运行中转。**群晖（Container Manager）**：
 
-   ```sh
-   RELAY_KEY=$(openssl rand -hex 24) node apps/relay/server.mjs
-   curl -s http://127.0.0.1:8789/__health    # → {"ok":true}
-   ```
+   - 生成密钥：任意终端执行 `openssl rand -hex 24`，记为 `RELAY_KEY`。
+   - File Station 新建 `/docker/ntp-bili-relay/`，上传仓库 `apps/relay/` 下的 `Dockerfile`、`server.mjs`、`docker-compose.yml` 三个文件；编辑 `docker-compose.yml`，把 `<替换为 openssl rand -hex 24 生成的值>` 换成上一步的密钥。
+   - Container Manager → 项目 → 新增：项目名称 `ntp-bili-relay`，路径选 `/docker/ntp-bili-relay`，来源选「创建 docker-compose.yml」，下一步 → 完成（首次会拉取 `node:22-alpine` 并构建）。
+   - 容器状态变为「运行中/healthy」后，SSH 到群晖执行 `curl -s http://127.0.0.1:8789/__health`，应返回 `{"ok":true}`。
 
-2. 用 Cloudflare Tunnel 暴露给 Pages Functions（`solar42.cc` 域已在 Cloudflare）：
+   其他设备裸跑（Node ≥ 22）：`RELAY_KEY=<随机串> node apps/relay/server.mjs`。
 
-   ```sh
-   cloudflared tunnel login
-   cloudflared tunnel create bili-relay
-   # ~/.cloudflared/config.yml：
-   #   tunnel: <UUID>
-   #   credentials-file: /Users/<user>/.cloudflared/<UUID>.json
-   #   ingress:
-   #     - hostname: bili-relay.solar42.cc
-   #       service: http://localhost:8789
-   #     - service: http_status:404
-   cloudflared tunnel route dns bili-relay bili-relay.solar42.cc
-   cloudflared tunnel run bili-relay
-   ```
+2. 把已有的 Cloudflare Tunnel 指向中转（`solar42.cc` 域已在 Cloudflare）：
 
-   建议为 `server.mjs` 与 `cloudflared` 各配一个 launchd/systemd 常驻任务。
+   - 编辑 cloudflared 配置（如 `~/.cloudflared/config.yml`），在 `ingress` 顶部加入：
+
+     ```yaml
+     ingress:
+       - hostname: bili-relay.solar42.cc
+         service: http://localhost:8789   # cloudflared 跑在 Docker 里时改为 http://<群晖局域网 IP>:8789
+       # ……以下为既有规则……
+     ```
+
+   - 首次添加该域名需补一条 DNS 路由：`cloudflared tunnel route dns <隧道名> bili-relay.solar42.cc`。
+   - 重启 cloudflared（DSM 套件：套件中心停止/启动；Docker：重启容器）。尚无隧道时先 `cloudflared tunnel login && cloudflared tunnel create bili-relay` 再按上面配置。
 
 3. Pages 项目 Settings → Variables and Secrets 增加运行时变量（非构建变量）：`BILI_RELAY_BASE=https://bili-relay.solar42.cc`、`BILI_RELAY_KEY`（Secret，与第 1 步一致）。保存后触发一次部署（Actions → deploy → Run workflow）使生效。
 
@@ -250,3 +248,5 @@ RELAY_KEY=devkey pnpm --filter @nexttimeplayer/relay start
    ```
 
    若仍 502：依次检查中转 `/__health` 是否可达、tunnel 是否在跑、`BILI_RELAY_KEY` 与 `RELAY_KEY` 是否一致、设备网络下 `curl` B站 API 是否 412。
+
+   > 群晖上构建失败时的备用方案：在 Mac 本机 `docker build --platform linux/amd64 -t ntp-bili-relay apps/relay && docker save ntp-bili-relay | gzip > ntp-bili-relay.tar.gz`，Container Manager → 映像 → 新增 → 从文件添加（选 `.tar.gz`），再把 compose 中的 `build: .` 改为 `image: ntp-bili-relay:latest` 运行。
