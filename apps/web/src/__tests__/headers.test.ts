@@ -15,6 +15,8 @@ describe("_headers 安全头", () => {
     expect(text).toContain("connect-src 'self' https://api.github.com https://challenges.cloudflare.com");
     expect(text).toContain("frame-src https://challenges.cloudflare.com");
     expect(text).toContain("img-src 'self' data:");
+    // 离线缓存音频以 https://offline.local 虚拟源由 Service Worker 播放，media-src 必须放行该源
+    expect(text).toContain("media-src 'self' https://offline.local");
     expect(text).toContain("object-src 'none'");
     expect(text).toContain("X-Content-Type-Options: nosniff");
     expect(text).toContain("Referrer-Policy: strict-origin-when-cross-origin");
