@@ -15,11 +15,13 @@ M1 数据层已合入 main；M2 播放层、M3 歌词层、M4 离线/PWA 层、M
 - ✅ M5 贡献层：双通道路径（GitHub 署名 / 无账号 Worker 代提交）、详情页贡献面板、我的贡献（2026-12-11）
 - ✅ M6 打磨：双主题三态、无障碍（跳转链接/焦点环/地标/减弱动效）、离线横幅、骨架屏与缓冲环、安装引导与 PNG 图标、CSP 与部署文档（2026-12-11）
 - ✅ 部署与配置：<https://live.solar42.cc>（Cloudflare Pages + 自定义域）；GitHub Actions 自动部署（`ci` 通过后自动上线）；GitHub App / Turnstile / OAuth 变量已配置，匿名贡献通道真机验证通过（2026-12-11）
+- ⚠️ B站 提取播放/歌词依赖《9. B站 家用中转》：B站 风控对 Cloudflare 出口返回 HTTP 412 / `{"code":-412}`（2026-12-12 实测，UA/Referer/游客 Cookie 均无效），中转未配置时线上该功能不可用；音频字节仍由 Cloudflare 拉流，不经中转
 
 ## 架构概览
 
 - `apps/web` — React 19 + Vite + TS + Tailwind 的 PWA（Cloudflare Pages 部署，`functions/` 提供同源 `/api/*`）
-- `packages/api` — Worker 侧逻辑：资料库镜像、B站 音频转流、GitHub OAuth 透传（Hono）
+- `packages/api` — Worker 侧逻辑：资料库镜像、B站 音频转流、GitHub OAuth 透传（Hono）；B站 元数据请求经 `BILI_RELAY_BASE` 家用中转
+- `apps/relay` — 家用中转（零依赖 Node）：从住宅网络转发 B站 白名单主机请求，绕开 B站 对 Cloudflare 出口的封禁
 - `packages/sync` — 资料库同步引擎（快照/增量校验，fddm 发布协议 v3）
 - `packages/shared` — zod schema 与共享类型
 - `tests/e2e` — Playwright 端到端测试
@@ -38,6 +40,16 @@ pnpm install
 pnpm dev:api
 # 终端 B：前端（端口 5173，/api 代理到 8788）
 pnpm dev
+```
+
+本地住宅网络直连 B站 不受风控影响，可不配中转；需验证与生产同构的中转链路时：
+
+```sh
+# 终端 C：家用中转（key 任意）
+RELAY_KEY=devkey pnpm --filter @nexttimeplayer/relay start
+# apps/web/.dev.vars 写入（已在 .gitignore）：
+#   BILI_RELAY_BASE=http://127.0.0.1:8789
+#   BILI_RELAY_KEY=devkey
 ```
 
 ## M1 验收清单
@@ -68,7 +80,7 @@ pnpm dev
 - [ ] 「刷新字幕」强刷生效；DevTools → IndexedDB → lyricsCache 有缓存行
 - [ ] 断网重进已缓存曲目：歌词从缓存显示（标注「歌词（缓存）」）
 - [ ] 设置页开启屏幕常亮后，/player 播放期间屏幕不熄灭
-- 备注：`/api/bili/subtitles` 若 502，多为 WBI 风控/登录态问题（风险表 §14），换视频或稍后重试验证。
+- 备注：`/api/bili/subtitles` 若 502，多为 WBI 风控/登录态问题（风险表 §14），换视频或稍后重试验证；线上还依赖《9. B站 家用中转》已配置，否则所有 B站 元数据请求直接 502（B站 封 Cloudflare 出口）。
 
 ## M4 离线与 PWA 冒烟
 
@@ -153,6 +165,8 @@ pnpm dev
 | `GITHUB_APP_PRIVATE_KEY` | Secret | GitHub App 私钥（PKCS#8 PEM） |
 | `VITE_TURNSTILE_SITE_KEY` | 变量（构建时注入） | Turnstile 站点 key；未配置时前端不展示机器人校验组件 |
 | `TURNSTILE_SECRET` | Secret | Turnstile 服务端校验密钥 |
+| `BILI_RELAY_BASE` | 变量（运行时） | 家用中转公网地址（如 `https://bili-relay.solar42.cc`）；未配置时 Functions 直连 B站（住宅网络可用，线上会被 412，见第 9 节） |
+| `BILI_RELAY_KEY` | Secret | 中转共享密钥，与中转进程的 `RELAY_KEY` 一致 |
 
 > `VITE_` 前缀变量在构建时写入前端产物（GitHub Actions 部署时取自仓库 Variables，见第 1 节自动部署）；其余变量仅 Functions 运行时可见。
 
@@ -191,6 +205,48 @@ pnpm dev
 - 服务端无状态：贡献正文与 Turnstile 令牌不经服务端持久化（不写 KV、不写日志），仅内存透传至 Turnstile 校验接口与 GitHub API；KV 中只有 IP 限流计数键（见第 3 节）。
 
 ### 8. 安全边界与响应头
-- 用户 B站 Cookie 仅存于浏览器本地 IndexedDB，请求只随 `/api/bili/subtitles` 发往B站；服务端 `no-store`、不落盘、不写日志。
+- 用户 B站 Cookie 仅存于浏览器本地 IndexedDB，请求只随 `/api/bili/subtitles` 发往B站；服务端 `no-store`、不落盘、不写日志。配置了家用中转时，该 Cookie 还会经中转进程（用户自有设备）透传至 B站，中转只允许发往 `api.bilibili.com` 且不记录任何请求头。
 - GitHub 令牌仅存于 Web Storage（可选持久化），绝不记录日志、绝不写入 IndexedDB。
 - 运行时安全头由 `apps/web/public/_headers` 下发（spec §10 CSP）；`vite dev` 不应用 `_headers`，线上验证以响应头为准。
+
+### 9. B站 家用中转（生产必需）
+
+> 2026-12-12 实测：B站 风控按出口 IP 封禁 Cloudflare Workers——`api.bilibili.com`、`app.bilibili.com`、`api.live.bilibili.com` 均返回 HTTP 412 / `{"code":-412,"message":"request was banned"}`，更换 UA/Referer/游客 Cookie 无效；浏览器直连又因 B站 API 无 CORS（带 `Origin` 直接 403）不可行。因此「播放整场 / 歌词」的元数据请求须经住宅网络出口中转；音频字节仍由 Cloudflare 直连 B站 CDN 拉流（该 CDN 对 Workers 可达），不经中转。
+
+`apps/relay` 为零依赖 Node 服务（需 Node ≥ 22），仅转发白名单主机（`api.bilibili.com`、`b23.tv`、`www.bilibili.com`、`*.hdslb.com`），手动逐跳校验重定向，用户 Cookie 只发往 `api.bilibili.com`，不写任何请求日志。
+
+1. 在常开设备（Mac / NAS / 软路由）上启动中转，并记住 `RELAY_KEY`：
+
+   ```sh
+   RELAY_KEY=$(openssl rand -hex 24) node apps/relay/server.mjs
+   curl -s http://127.0.0.1:8789/__health    # → {"ok":true}
+   ```
+
+2. 用 Cloudflare Tunnel 暴露给 Pages Functions（`solar42.cc` 域已在 Cloudflare）：
+
+   ```sh
+   cloudflared tunnel login
+   cloudflared tunnel create bili-relay
+   # ~/.cloudflared/config.yml：
+   #   tunnel: <UUID>
+   #   credentials-file: /Users/<user>/.cloudflared/<UUID>.json
+   #   ingress:
+   #     - hostname: bili-relay.solar42.cc
+   #       service: http://localhost:8789
+   #     - service: http_status:404
+   cloudflared tunnel route dns bili-relay bili-relay.solar42.cc
+   cloudflared tunnel run bili-relay
+   ```
+
+   建议为 `server.mjs` 与 `cloudflared` 各配一个 launchd/systemd 常驻任务。
+
+3. Pages 项目 Settings → Variables and Secrets 增加运行时变量（非构建变量）：`BILI_RELAY_BASE=https://bili-relay.solar42.cc`、`BILI_RELAY_KEY`（Secret，与第 1 步一致）。保存后触发一次部署（Actions → deploy → Run workflow）使生效。
+
+4. 线上验证：
+
+   ```sh
+   BASE=https://live.solar42.cc
+   curl -s "$BASE/api/bili/resolve?bvid=BV1Md4y1T7VW" | head -c 80   # 返回视频 JSON 而非 502
+   ```
+
+   若仍 502：依次检查中转 `/__health` 是否可达、tunnel 是否在跑、`BILI_RELAY_KEY` 与 `RELAY_KEY` 是否一致、设备网络下 `curl` B站 API 是否 412。

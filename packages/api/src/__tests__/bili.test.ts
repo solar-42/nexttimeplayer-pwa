@@ -372,3 +372,95 @@ describe("bili subtitle proxy", () => {
     expect((await app.request(`/api/bili/subtitle?src=${srcBad}`)).status).toBe(502);
   });
 });
+
+describe("bili relay routing", () => {
+  const relayEnv = { BILI_RELAY_BASE: "https://relay.example", BILI_RELAY_KEY: "k123" };
+  const isRelayCall = (url: string) => url.startsWith("https://relay.example/__fetch?url=");
+  const decoded = (url: string) => decodeURIComponent(url);
+
+  const relayViewRoute: Route = {
+    match: (url) => isRelayCall(url) && decoded(url).includes("/x/web-interface/view"),
+    handle: () => new Response(viewBody, { headers: { "Content-Type": "application/json" } }),
+  };
+
+  it("routes view and playurl through the relay with the key header, while audio stays direct", async () => {
+    const relayPlayurlRoute: Route = {
+      match: (url) => isRelayCall(url) && decoded(url).includes("/x/player/playurl"),
+      handle: () =>
+        Response.json({ code: 0, data: { dash: { audio: [{ id: 30280, baseUrl: AUDIO_HIGH }] } } }),
+    };
+    const { fetch: upstream, calls } = routedFetch([relayViewRoute, relayPlayurlRoute, audioRoute(AUDIO_HIGH, 206)]);
+    const app = createApiApp({ fetchUpstream: upstream });
+
+    const res = await app.request("/api/bili/resolve?bvid=BV1Md4y1T7VW", undefined, relayEnv);
+    expect(res.status).toBe(200);
+    const viewCall = calls.find((c) => isRelayCall(c.url) && decoded(c.url).includes("/x/web-interface/view"));
+    expect(new Headers(viewCall?.init?.headers).get("x-relay-key")).toBe("k123");
+    expect(decoded(viewCall?.url ?? "")).toContain("https://api.bilibili.com/x/web-interface/view?bvid=BV1Md4y1T7VW");
+
+    const stream = await app.request(`${streamQuery}high`, { headers: { Range: "bytes=0-2" } }, relayEnv);
+    expect(stream.status).toBe(206);
+    expect(calls.some((c) => isRelayCall(c.url) && decoded(c.url).includes("/x/player/playurl"))).toBe(true);
+    const audioCall = calls.find((c) => c.url === AUDIO_HIGH);
+    expect(audioCall).toBeDefined();
+    expect(new Headers(audioCall?.init?.headers).get("x-relay-key")).toBeNull();
+  });
+
+  it("sends the cookie only on the wbi relay call, never on the subtitle body proxy", async () => {
+    const { fetch: upstream, calls } = routedFetch([
+      {
+        match: (url) => isRelayCall(url) && decoded(url).includes("/x/player/wbi/v2"),
+        handle: () => new Response(wbiBody, { headers: { "Content-Type": "application/json" } }),
+      },
+      {
+        match: (url) => isRelayCall(url) && decoded(url).includes("i0.hdslb.com"),
+        handle: () => new Response(subtitleJson),
+      },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request("/api/bili/subtitles?bvid=BV1Md4y1T7VW&cid=111", {
+      headers: { "X-Bili-Cookie": "SESSDATA=abc123" },
+    }, relayEnv);
+    expect(res.status).toBe(200);
+    const wbiCall = calls[0];
+    const wbiHeaders = new Headers(wbiCall?.init?.headers);
+    expect(wbiHeaders.get("x-relay-key")).toBe("k123");
+    expect(wbiHeaders.get("cookie")).toBe("SESSDATA=abc123");
+
+    const src = encodeURIComponent("https://i0.hdslb.com/bfs/subtitle/a.json");
+    const bodyRes = await app.request(`/api/bili/subtitle?src=${src}`, undefined, relayEnv);
+    expect(bodyRes.status).toBe(200);
+    const hdslbCall = calls.find((c) => isRelayCall(c.url) && decoded(c.url).includes("i0.hdslb.com"));
+    expect(hdslbCall).toBeDefined();
+    expect(new Headers(hdslbCall?.init?.headers).get("cookie")).toBeNull();
+  });
+
+  it("resolves b23 links through the relay final-url header", async () => {
+    const { fetch: upstream } = routedFetch([
+      {
+        match: (url) => isRelayCall(url) && decoded(url).includes("b23.tv"),
+        handle: () =>
+          new Response("", {
+            status: 200,
+            headers: { "x-relay-final-url": "https://www.bilibili.com/video/BV1Md4y1T7VW?share_source=copy" },
+          }),
+      },
+      relayViewRoute,
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const target = encodeURIComponent("https://b23.tv/abcdefg");
+    const res = await app.request(`/api/bili/resolve?url=${target}`, undefined, relayEnv);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { bvid: string }).bvid).toBe("BV1Md4y1T7VW");
+  });
+
+  it("maps relay failures to upstream errors", async () => {
+    const { fetch: upstream } = routedFetch([
+      { match: (url) => isRelayCall(url), handle: () => Response.json({ error: "unauthorized" }, { status: 401 }) },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request("/api/bili/resolve?bvid=BV1Md4y1T7VW", undefined, relayEnv);
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as { error: string }).error).toBe("upstream_unavailable");
+  });
+});

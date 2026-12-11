@@ -6,13 +6,15 @@ import {
   type BiliResolveResponse,
 } from "@nexttimeplayer/shared";
 import type { Hono } from "hono";
-import type { AppBindings } from "./env";
+import type { ApiEnv, AppBindings } from "./env";
 
 export interface BiliDeps {
   fetchUpstream?: typeof fetch;
 }
 
 const VIEW_URL = "https://api.bilibili.com/x/web-interface/view";
+const RELAY_TIMEOUT_MS = 10_000;
+const RELAY_FINAL_URL_HEADER = "x-relay-final-url";
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 const UPSTREAM_HEADERS = { "User-Agent": UA, Referer: "https://www.bilibili.com/" };
@@ -60,9 +62,39 @@ interface WbiV2Json {
 
 const bvidInText = (text: string): string | null => text.match(/BV[0-9A-Za-z]{10}/)?.[0] ?? null;
 
+// B站 风控封禁 Cloudflare 出口（HTTP 412 / code -412），元数据请求经家用中转转发
+function relayFetchFor(base: string, key: string, direct: typeof fetch): typeof fetch {
+  const root = base.replace(/\/+$/, "");
+  return (async (input, init) => {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const headers = new Headers(init?.headers);
+    headers.set("x-relay-key", key);
+    return direct(`${root}/__fetch?url=${encodeURIComponent(href)}`, {
+      ...init,
+      headers,
+      signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
+    });
+  }) as typeof fetch;
+}
+
 export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): void {
   const fetchUpstream = deps.fetchUpstream ?? fetch;
   const resolveCache = new Map<string, { expiresAt: number; value: BiliResolveResponse }>();
+  const relayFetchers = new Map<string, typeof fetch>();
+
+  // apiFor 仅用于 api.bilibili.com / b23.tv / hdslb 等元数据与字幕；音频 CDN（bilivideo）始终直连
+  const apiFor = (env: ApiEnv | undefined): typeof fetch => {
+    const base = env?.BILI_RELAY_BASE?.trim() ?? "";
+    if (base === "") return fetchUpstream;
+    const key = env?.BILI_RELAY_KEY ?? "";
+    const cacheKey = `${base}\n${key}`;
+    let api = relayFetchers.get(cacheKey);
+    if (api === undefined) {
+      api = relayFetchFor(base, key, fetchUpstream);
+      relayFetchers.set(cacheKey, api);
+    }
+    return api;
+  };
 
   const audioCache = new Map<string, { url: string; expiresAt: number }>();
 
@@ -81,14 +113,14 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     return capped - URL_TTL_MARGIN_MS;
   }
 
-  async function resolveAudio(bvid: string, cid: string, q: "high" | "low"): Promise<AudioTarget> {
+  async function resolveAudio(bvid: string, cid: string, q: "high" | "low", api: typeof fetch): Promise<AudioTarget> {
     const key = `${bvid}:${cid}:${q}`;
     const cached = audioCache.get(key);
     if (cached && cached.expiresAt > Date.now()) return { kind: "ok", ...cached };
     audioCache.delete(key);
     let json: PlayurlJson;
     try {
-      const res = await fetchUpstream(`${PLAYURL_URL}?bvid=${bvid}&cid=${cid}&fnval=4048&fourk=0`, {
+      const res = await api(`${PLAYURL_URL}?bvid=${bvid}&cid=${cid}&fnval=4048&fourk=0`, {
         headers: UPSTREAM_HEADERS,
       });
       if (!res.ok) return { kind: "error" };
@@ -134,7 +166,7 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     }
   }
 
-  async function resolveBvidFromUrl(raw: string): Promise<string | null> {
+  async function resolveBvidFromUrl(raw: string, api: typeof fetch): Promise<string | null> {
     let parsed: URL;
     try {
       parsed = new URL(raw);
@@ -145,8 +177,10 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     if (direct !== null) return direct;
     if (parsed.hostname === "b23.tv" || parsed.hostname.endsWith(".b23.tv")) {
       try {
-        const landed = await fetchUpstream(parsed.toString(), { redirect: "follow", headers: UPSTREAM_HEADERS });
-        return bvidInText(landed.url ?? "");
+        const landed = await api(parsed.toString(), { redirect: "follow", headers: UPSTREAM_HEADERS });
+        // 经中转时重定向在 relay 侧完成，最终 URL 由响应头带回
+        const finalUrl = landed.headers.get(RELAY_FINAL_URL_HEADER) ?? landed.url ?? "";
+        return bvidInText(finalUrl);
       } catch {
         return null;
       }
@@ -154,12 +188,12 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     return null;
   }
 
-  async function fetchResolve(bvid: string): Promise<BiliResolveResponse | null> {
+  async function fetchResolve(bvid: string, api: typeof fetch): Promise<BiliResolveResponse | null> {
     const cached = resolveCache.get(bvid);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
     let json: ViewJson;
     try {
-      const res = await fetchUpstream(`${VIEW_URL}?bvid=${bvid}`, { headers: UPSTREAM_HEADERS });
+      const res = await api(`${VIEW_URL}?bvid=${bvid}`, { headers: UPSTREAM_HEADERS });
       if (!res.ok) return null;
       json = (await res.json()) as ViewJson;
     } catch {
@@ -185,6 +219,7 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
   }
 
   app.get("/api/bili/resolve", async (c) => {
+    const api = apiFor(c.env);
     const bvidParam = c.req.query("bvid");
     const urlParam = c.req.query("url");
     let bvid: string | null;
@@ -192,17 +227,18 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
       if (!BVID_RE.test(bvidParam)) return jsonError(400, "invalid_bvid");
       bvid = bvidParam;
     } else if (urlParam !== undefined) {
-      bvid = await resolveBvidFromUrl(urlParam);
+      bvid = await resolveBvidFromUrl(urlParam, api);
       if (bvid === null) return jsonError(400, "invalid_url");
     } else {
       return jsonError(400, "missing_param");
     }
-    const resolved = await fetchResolve(bvid);
+    const resolved = await fetchResolve(bvid, api);
     if (resolved === null) return jsonError(502, "upstream_unavailable");
     return Response.json(resolved);
   });
 
   app.get("/api/bili/stream", async (c) => {
+    const api = apiFor(c.env);
     const bvid = c.req.query("bvid") ?? "";
     const cid = c.req.query("cid") ?? "";
     const q = c.req.query("q");
@@ -211,13 +247,13 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     if (q !== "high" && q !== "low") return jsonError(400, "invalid_q");
     const range = c.req.query("full") === "1" ? null : (c.req.header("range") ?? null);
 
-    const first = await resolveAudio(bvid, cid, q);
+    const first = await resolveAudio(bvid, cid, q, api);
     if (first.kind === "unsupported") return jsonError(415, "flv_unsupported");
     if (first.kind === "error") return jsonError(502, "upstream_unavailable");
     let upstream = await fetchAudio(first.url, range);
     if (upstream !== null && (upstream.status === 403 || upstream.status === 410)) {
       audioCache.delete(`${bvid}:${cid}:${q}`);
-      const second = await resolveAudio(bvid, cid, q);
+      const second = await resolveAudio(bvid, cid, q, api);
       if (second.kind !== "ok") return jsonError(502, "upstream_unavailable");
       upstream = await fetchAudio(second.url, range);
     }
@@ -234,6 +270,7 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
   });
 
   app.get("/api/bili/subtitles", async (c) => {
+    const api = apiFor(c.env);
     const bvid = c.req.query("bvid") ?? "";
     const cid = c.req.query("cid") ?? "";
     if (!BVID_RE.test(bvid)) return jsonError(400, "invalid_bvid");
@@ -243,7 +280,7 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     if (cookie !== null && cookie !== "") headers.Cookie = cookie;
     let json: WbiV2Json;
     try {
-      const res = await fetchUpstream(`${WBI_V2_URL}?bvid=${bvid}&cid=${cid}`, { headers });
+      const res = await api(`${WBI_V2_URL}?bvid=${bvid}&cid=${cid}`, { headers });
       if (!res.ok) return jsonError(502, "upstream_unavailable");
       json = (await res.json()) as WbiV2Json;
     } catch {
@@ -287,7 +324,7 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     // 字幕 CDN 不需要也不得携带用户 Cookie
     let json: unknown;
     try {
-      const res = await fetchUpstream(target.toString(), { headers: UPSTREAM_HEADERS });
+      const res = await apiFor(c.env)(target.toString(), { headers: UPSTREAM_HEADERS });
       if (!res.ok) return jsonError(502, "upstream_unavailable");
       json = await res.json();
     } catch {

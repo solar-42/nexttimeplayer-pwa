@@ -10,6 +10,10 @@ dist-ssr/
 .env
 .env.*
 !.env.example
+.dev.vars
+
+# keys
+*.pem
 
 # test & coverage
 coverage/
