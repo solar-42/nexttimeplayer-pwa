@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { EventCard } from "../components/EventCard";
+import { EventRow } from "../components/EventRow";
 import { EmptyState } from "../components/EmptyState";
 import { PageHeader } from "../components/PageHeader";
-import { SearchBox } from "../components/SearchBox";
 import { EventListSkeleton } from "../components/Skeleton";
+import { InsetGroup } from "../components/ui/InsetGroup";
+import { SearchField } from "../components/ui/SearchField";
 import { getSearchIndex, useCatalogStore } from "../lib/catalogStore";
 import { useOnline } from "../lib/network";
 import { searchEvents } from "../lib/search";
@@ -23,11 +24,17 @@ export function HomePage() {
   const recent = events.slice(0, 6);
 
   return (
-    <div className="space-y-6">
-      <PageHeader title="NextTimePlayer" />
-      <SearchBox value={query} onChange={setQuery} />
+    <div className="space-y-4">
+      <PageHeader
+        title="NextTimePlayer"
+        actions={
+          <div className="w-full lg:w-[300px]">
+            <SearchField value={query} onChange={setQuery} />
+          </div>
+        }
+      />
       {sync.error && events.length > 0 ? (
-        <p className="text-sm text-accent">资料库同步失败：{sync.error}（当前显示本地缓存内容）</p>
+        <p className="px-1 text-footnote text-danger">资料库同步失败：{sync.error}（当前显示本地缓存内容）</p>
       ) : null}
       {!ready ? (
         <EventListSkeleton />
@@ -43,21 +50,18 @@ export function HomePage() {
         results.length === 0 ? (
           <EmptyState title="没有匹配的演出" hint="换个关键词试试：城市、场馆或歌名" />
         ) : (
-          <div className="space-y-3">
+          <InsetGroup>
             {results.map((event) => (
-              <EventCard key={event.id} event={event} />
+              <EventRow key={event.id} event={event} />
             ))}
-          </div>
+          </InsetGroup>
         )
       ) : (
-        <>
-          <h2 className="font-serif-cn text-xl font-bold">最近演出</h2>
-          <div className="space-y-3">
-            {recent.map((event) => (
-              <EventCard key={event.id} event={event} />
-            ))}
-          </div>
-        </>
+        <InsetGroup title="最近演出">
+          {recent.map((event) => (
+            <EventRow key={event.id} event={event} />
+          ))}
+        </InsetGroup>
       )}
     </div>
   );
