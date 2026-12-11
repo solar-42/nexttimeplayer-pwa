@@ -1,12 +1,14 @@
 import { useMemo, useState } from "react";
 import { EmptyState } from "../components/EmptyState";
 import { FilterBar, type Filters } from "../components/FilterBar";
+import { EventListSkeleton } from "../components/Skeleton";
 import { YearTimeline } from "../components/YearTimeline";
 import { useCatalogStore } from "../lib/catalogStore";
 import { performanceTypeLabel } from "../lib/format";
 
 export function EventsPage() {
   const events = useCatalogStore((s) => s.events);
+  const ready = useCatalogStore((s) => s.ready);
   const [filters, setFilters] = useState<Filters>({ city: "", performanceType: "", hasBilibili: false });
 
   const cities = useMemo(
@@ -29,6 +31,10 @@ export function EventsPage() {
       }),
     [events, filters],
   );
+
+  if (!ready) {
+    return <EventListSkeleton />;
+  }
 
   return (
     <div className="space-y-5">

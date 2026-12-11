@@ -104,7 +104,15 @@ export function PlayerPage() {
         <p className="text-sm text-ink-2">
           {track.setlistMatch ? setlistMatchLabel(track.setlistMatch) : track.sourceLabel}
         </p>
-        {loading ? <p className="text-xs text-accent">缓冲中…</p> : null}
+        {loading ? (
+          <p role="status" className="flex items-center justify-center gap-2 text-xs text-accent">
+            <span
+              aria-hidden="true"
+              className="h-4 w-4 animate-spin rounded-full border-2 border-line border-t-accent"
+            />
+            缓冲中…
+          </p>
+        ) : null}
       </section>
       <LyricsPanel track={track} />
       {error !== null ? (

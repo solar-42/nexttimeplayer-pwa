@@ -192,6 +192,24 @@ describe("PlayerPage", () => {
     expect(screen.queryByText("还没有播放队列")).toBeNull();
   });
 
+  it("loading 时显示缓冲环与「缓冲中…」", () => {
+    usePlayerStore.setState({
+      queue: [trackA],
+      currentIndex: 0,
+      playing: false,
+      loading: true,
+      position: 0,
+      duration: 0,
+      error: null,
+      eventId: trackA.eventId,
+      eventTitle: "长春站巡演",
+    });
+    renderAt("/player");
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("缓冲中…");
+    expect(status.querySelector('[aria-hidden="true"]')).not.toBeNull();
+  });
+
   it("hides the global mini player on the full player page", async () => {
     renderAt("/player");
     await screen.findByRole("heading", { name: "秋酿 (Live)" });

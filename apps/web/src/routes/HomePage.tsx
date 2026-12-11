@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { EventCard } from "../components/EventCard";
 import { EmptyState } from "../components/EmptyState";
 import { SearchBox } from "../components/SearchBox";
+import { EventListSkeleton } from "../components/Skeleton";
 import { getSearchIndex, useCatalogStore } from "../lib/catalogStore";
 import { useOnline } from "../lib/network";
 import { searchEvents } from "../lib/search";
@@ -27,7 +28,7 @@ export function HomePage() {
         <p className="text-sm text-accent">资料库同步失败：{sync.error}（当前显示本地缓存内容）</p>
       ) : null}
       {!ready ? (
-        <EmptyState title="正在加载资料库…" />
+        <EventListSkeleton />
       ) : events.length === 0 ? (
         !online ? (
           <EmptyState title="需要联网完成资料同步" hint="首次使用需联网同步演出资料库；已缓存的音频仍可离线播放" />

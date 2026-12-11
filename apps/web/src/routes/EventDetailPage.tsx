@@ -4,6 +4,7 @@ import { EmptyState } from "../components/EmptyState";
 import { EventTracks } from "../components/EventTracks";
 import { LinkList } from "../components/LinkList";
 import { SetlistPanel } from "../components/SetlistPanel";
+import { Skeleton } from "../components/Skeleton";
 import { isBilibiliUrl } from "../lib/bili";
 import { useCatalogStore } from "../lib/catalogStore";
 import { formatEventDate, performanceTypeLabel } from "../lib/format";
@@ -12,10 +13,22 @@ import { usePlayerStore } from "../lib/playerStore";
 export function EventDetailPage() {
   const { id } = useParams();
   const event = useCatalogStore((s) => (id ? s.events.find((e) => e.id === id) : undefined));
+  const ready = useCatalogStore((s) => s.ready);
   const playEvent = usePlayerStore((s) => s.playEvent);
   const playerLoading = usePlayerStore((s) => s.loading);
   const navigate = useNavigate();
 
+  if (!ready) {
+    return (
+      <div role="status" className="space-y-4">
+        <span className="sr-only">正在加载演出详情…</span>
+        <Skeleton className="h-7 w-3/4" />
+        <Skeleton className="h-3 w-1/2" />
+        <Skeleton className="h-3 w-2/3" />
+        <Skeleton className="h-28 w-full" />
+      </div>
+    );
+  }
   if (!event) {
     return <EmptyState title="未找到该演出" hint="可能已合并或移除，请从列表重新进入" />;
   }
