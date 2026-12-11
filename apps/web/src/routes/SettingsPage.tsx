@@ -3,6 +3,7 @@ import { CACHE_CAP_BYTES, cleanupOldest, deleteEvent, listCached } from "../lib/
 import { useCatalogStore } from "../lib/catalogStore";
 import { db, getSettings, type AudioCacheMeta } from "../lib/db";
 import { formatBytes } from "../lib/format";
+import { saveThemePreference, THEME_OPTIONS, type ThemePreference } from "../lib/theme";
 
 export function SettingsPage() {
   const sync = useCatalogStore((s) => s.sync);
@@ -19,12 +20,15 @@ export function SettingsPage() {
   const [autoCacheOnWifi, setAutoCacheOnWifi] = useState(true);
   const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(null);
   const [cacheMessage, setCacheMessage] = useState<string | null>(null);
+  const [theme, setTheme] = useState<ThemePreference>("system");
+  const [themeMessage, setThemeMessage] = useState<string | null>(null);
 
   useEffect(() => {
     void getSettings().then((row) => {
       setSavedCookie(row.biliCookie);
       setWakeLock(row.wakeLock);
       setAutoCacheOnWifi(row.autoCacheOnWifi);
+      setTheme(row.theme);
     });
     void (async () => {
       const [rows, estimate] = await Promise.all([
@@ -63,6 +67,14 @@ export function SettingsPage() {
     await db.settings.put({ ...current, biliCookie: null });
     setSavedCookie(null);
     setMessage(null);
+  };
+
+  const changeTheme = (value: ThemePreference) => {
+    setTheme(value);
+    setThemeMessage(null);
+    void saveThemePreference(value).catch(() => {
+      setThemeMessage("主题保存失败，请重试");
+    });
   };
 
   const toggleWakeLock = async (checked: boolean) => {
@@ -108,6 +120,32 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-6">
+      <section className="space-y-2">
+        <h2 className="font-serif-cn text-lg font-bold">外观</h2>
+        <div role="radiogroup" aria-label="主题" className="flex gap-2">
+          {THEME_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={theme === option.value}
+              onClick={() => changeTheme(option.value)}
+              className={
+                theme === option.value
+                  ? "min-h-11 rounded-full bg-accent px-4 py-2 text-sm font-medium text-white"
+                  : "min-h-11 rounded-full border border-line bg-surface px-4 py-2 text-sm"
+              }
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        {themeMessage !== null ? (
+          <p role="alert" className="text-sm text-accent">
+            {themeMessage}
+          </p>
+        ) : null}
+      </section>
       <section className="space-y-2 rounded-xl border border-line bg-surface p-4">
         <h2 className="font-serif-cn text-lg font-bold">资料库</h2>
         <p className="text-sm text-ink-2">

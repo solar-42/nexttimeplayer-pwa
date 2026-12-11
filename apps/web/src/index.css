@@ -11,6 +11,7 @@
 }
 
 :root {
+  color-scheme: light;
   --ntp-bg: #faf8f5;
   --ntp-surface: #ffffff;
   --ntp-ink: #1c1917;
@@ -19,8 +20,10 @@
   --ntp-line: #e7e5e4;
 }
 
+/* 深色 tokens 在「系统深色」与「强制深色」两种条件下生效，故需要两块相同声明 */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --ntp-bg: #0b0b0f;
     --ntp-surface: #16161c;
     --ntp-ink: #f5f5f4;
@@ -28,6 +31,16 @@
     --ntp-accent: #f59e0b;
     --ntp-line: #26262e;
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ntp-bg: #0b0b0f;
+  --ntp-surface: #16161c;
+  --ntp-ink: #f5f5f4;
+  --ntp-ink-2: #a8a29e;
+  --ntp-accent: #f59e0b;
+  --ntp-line: #26262e;
 }
 
 body {

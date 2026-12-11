@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CACHE_CAP_BYTES, audioCacheKey } from "../lib/audioCache";
@@ -88,5 +88,28 @@ describe("SettingsPage 存储与离线", () => {
     render(<SettingsPage />);
     await user.click(screen.getByRole("checkbox", { name: /仅在 Wi-Fi 下自动缓存/ }));
     await vi.waitFor(async () => expect((await db.settings.get(1))?.autoCacheOnWifi).toBe(false));
+  });
+});
+
+describe("外观主题", () => {
+  it("切换深色写入 settings 并应用 data-theme，切回跟随系统移除属性", async () => {
+    await db.settings.clear();
+    await db.settings.put({ ...DEFAULT_SETTINGS });
+    render(<SettingsPage />);
+    const dark = await screen.findByRole("radio", { name: "深色" });
+    fireEvent.click(dark);
+    await waitFor(async () => {
+      const row = await db.settings.get(1);
+      expect(row?.theme).toBe("dark");
+    });
+    expect(dark).toHaveAttribute("aria-checked", "true");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    fireEvent.click(screen.getByRole("radio", { name: "跟随系统" }));
+    await waitFor(async () => {
+      const row = await db.settings.get(1);
+      expect(row?.theme).toBe("system");
+    });
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    localStorage.clear();
   });
 });

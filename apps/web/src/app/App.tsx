@@ -4,6 +4,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { Shell } from "../components/Shell";
 import { useCatalogStore } from "../lib/catalogStore";
 import { restoreQueueFromSession } from "../lib/playerStore";
+import { applyTheme, loadThemePreference } from "../lib/theme";
 import { ContributionsPage } from "../routes/ContributionsPage";
 import { EventDetailPage } from "../routes/EventDetailPage";
 import { EventsPage } from "../routes/EventsPage";
@@ -17,6 +18,17 @@ export function AppRoutes() {
     void load();
     restoreQueueFromSession();
   }, [load]);
+  useEffect(() => {
+    let cancelled = false;
+    void loadThemePreference()
+      .then((pref) => {
+        if (!cancelled) applyTheme(pref);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   return (
     <Shell>
       <ErrorBoundary>
