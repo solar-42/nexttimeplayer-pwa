@@ -7,7 +7,7 @@ const VARIANTS = {
   filled: "bg-accent-fill text-on-accent",
   tinted: "bg-accent/[0.12] text-accent-text",
   plain: "text-accent-text",
-  destructive: "bg-danger text-white",
+  destructive: "bg-danger text-black",
 } as const;
 
 const SIZES = {

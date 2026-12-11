@@ -18,7 +18,7 @@ export function SelectField({
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
-        className="appearance-none bg-transparent py-2 pr-6 text-right text-body text-ink focus:outline-none"
+        className="appearance-none bg-transparent py-2 pr-6 text-right text-body text-ink"
       >
         {children}
       </select>

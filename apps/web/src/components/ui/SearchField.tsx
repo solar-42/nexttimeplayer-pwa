@@ -25,7 +25,7 @@ export function SearchField({
           onBlur={() => setFocused(false)}
           placeholder={placeholder}
           aria-label="搜索演出"
-          className="h-9 w-full min-w-0 bg-transparent px-2 text-callout text-ink placeholder:text-ink-2 focus:outline-none"
+          className="h-9 w-full min-w-0 bg-transparent px-2 text-callout text-ink placeholder:text-ink-2 [&::-webkit-search-cancel-button]:appearance-none"
         />
         {focused && value !== "" ? (
           <button
@@ -36,7 +36,7 @@ export function SearchField({
               onChange("");
               inputRef.current?.focus();
             }}
-            className="flex h-9 w-9 shrink-0 items-center justify-center text-ink-2"
+            className="relative flex h-9 w-9 shrink-0 items-center justify-center text-ink-2 after:absolute after:-inset-1 after:content-['']"
           >
             <XmarkCircle size={17} />
           </button>
