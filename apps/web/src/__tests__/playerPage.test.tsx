@@ -127,6 +127,9 @@ describe("PlayerPage", () => {
     // /player 上全局 MiniPlayer 已隐藏（重复徽标不再出现），断言仍限定到播放页本体
     expect(within(screen.getByRole("article")).getByText(/歌单第 1 首 · 秋酿/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /在 B站 看原视频/ })).toHaveAttribute("href", trackA.sourceUrl);
+    expect(screen.queryByText("⏮")).toBeNull();
+    expect(screen.queryByText("⏸")).toBeNull();
+    expect(screen.getByRole("button", { name: "上一首" }).querySelector("svg")).not.toBeNull();
   });
 
   it("switches tracks when a queue row is selected", async () => {
