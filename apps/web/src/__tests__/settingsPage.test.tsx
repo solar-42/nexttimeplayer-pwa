@@ -39,15 +39,15 @@ describe("SettingsPage 歌词与隐私", () => {
   it("persists the wake lock toggle", async () => {
     const user = userEvent.setup();
     render(<SettingsPage />);
-    await user.click(screen.getByRole("checkbox", { name: /歌词页保持屏幕常亮/ }));
+    await user.click(screen.getByRole("switch", { name: /歌词页保持屏幕常亮/ }));
     await vi.waitFor(async () => expect((await db.settings.get(1))?.wakeLock).toBe(true));
   });
 
-  it("keeps the cookie input and wake lock row at the 44px touch target", () => {
+  it("keeps the cookie input and switches at the 44px touch target", () => {
     render(<SettingsPage />);
     expect(screen.getByLabelText("B站 Cookie").className).toContain("min-h-11");
-    const checkbox = screen.getByRole("checkbox", { name: /歌词页保持屏幕常亮/ });
-    expect(checkbox.closest("label")?.className).toContain("min-h-11");
+    expect(screen.getByRole("switch", { name: /歌词页保持屏幕常亮/ }).className).toContain("h-11");
+    expect(screen.getByRole("switch", { name: /仅在 Wi-Fi 下自动缓存/ }).className).toContain("h-11");
   });
 });
 
@@ -86,7 +86,7 @@ describe("SettingsPage 存储与离线", () => {
   it("persists the Wi-Fi auto-cache toggle", async () => {
     const user = userEvent.setup();
     render(<SettingsPage />);
-    await user.click(screen.getByRole("checkbox", { name: /仅在 Wi-Fi 下自动缓存/ }));
+    await user.click(screen.getByRole("switch", { name: /仅在 Wi-Fi 下自动缓存/ }));
     await vi.waitFor(async () => expect((await db.settings.get(1))?.autoCacheOnWifi).toBe(false));
   });
 });
@@ -159,4 +159,11 @@ describe("外观主题", () => {
 
     localStorage.clear();
   });
+});
+
+it("groups settings into the five inset sections", async () => {
+  render(<SettingsPage />);
+  for (const name of ["外观", "资料库", "歌词与隐私", "存储与离线", "关于"]) {
+    expect(await screen.findByRole("heading", { name })).toBeInTheDocument();
+  }
 });

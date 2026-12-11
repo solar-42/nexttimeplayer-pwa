@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { PageHeader } from "../components/PageHeader";
+import { Button } from "../components/ui/Button";
+import { InsetGroup } from "../components/ui/InsetGroup";
+import { Switch } from "../components/ui/Switch";
 import { CACHE_CAP_BYTES, cleanupOldest, deleteEvent, listCached } from "../lib/audioCache";
 import { useCatalogStore } from "../lib/catalogStore";
 import { db, getSettings, type AudioCacheMeta } from "../lib/db";
@@ -144,143 +148,153 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <section className="space-y-2">
-        <h2 className="font-serif-cn text-lg font-bold">外观</h2>
-        <div role="radiogroup" aria-label="主题" className="flex gap-2" onKeyDown={onThemeKeyDown}>
-          {THEME_OPTIONS.map((option, index) => (
-            <button
-              key={option.value}
-              ref={(element) => {
-                themeButtonRefs.current[index] = element;
-              }}
-              type="button"
-              role="radio"
-              aria-checked={theme === option.value}
-              tabIndex={theme === option.value ? 0 : -1}
-              onClick={() => changeTheme(option.value)}
-              className={
-                theme === option.value
-                  ? "min-h-11 rounded-full bg-accent px-4 py-2 text-sm font-medium text-on-accent"
-                  : "min-h-11 rounded-full border border-line bg-surface px-4 py-2 text-sm"
-              }
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-        {themeMessage !== null ? (
-          <p role="alert" className="text-sm text-accent">
-            {themeMessage}
-          </p>
-        ) : null}
-      </section>
-      <section className="space-y-2 rounded-xl border border-line bg-surface p-4">
-        <h2 className="font-serif-cn text-lg font-bold">资料库</h2>
-        <p className="text-sm text-ink-2">
-          版本：{sync.releaseVersion !== null ? `r${sync.releaseVersion}` : "未同步"} · 上次同步：
-          {formatTime(sync.lastSyncedAt)}
-        </p>
-        {sync.error ? <p className="text-sm text-accent">最近错误：{sync.error}</p> : null}
-        <button
-          type="button"
-          onClick={() => void checkUpdates(true)}
-          disabled={sync.running}
-          className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50"
-        >
-          {sync.running ? "检查中…" : "检查更新"}
-        </button>
-      </section>
-      <section className="space-y-2 rounded-xl border border-line bg-surface p-4 text-sm">
-        <h2 className="font-serif-cn text-lg font-bold">歌词与隐私</h2>
-        <p className="text-ink-2">
-          {savedCookie !== null ? `已保存（尾号 ${savedCookie.slice(-4)}）` : "未配置 Cookie"}
-        </p>
-        <input
-          aria-label="B站 Cookie"
-          value={cookieInput}
-          onChange={(e) => setCookieInput(e.currentTarget.value)}
-          placeholder="粘贴 B站 Cookie（需包含 SESSDATA）"
-          className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 py-2"
-        />
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => void saveCookie()}
-            className="min-h-11 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent"
+      <PageHeader title="设置" />
+      <InsetGroup title="外观">
+        <div className="px-4 py-3">
+          <div
+            role="radiogroup"
+            aria-label="主题"
+            className="flex gap-1 rounded-[10px] bg-fill p-1"
+            onKeyDown={onThemeKeyDown}
           >
-            保存 Cookie
-          </button>
-          {savedCookie !== null ? (
-            <button type="button" onClick={() => void clearCookie()} className="min-h-11 rounded-lg border border-line px-4">
-              清除
-            </button>
+            {THEME_OPTIONS.map((option, index) => (
+              <button
+                key={option.value}
+                ref={(element) => {
+                  themeButtonRefs.current[index] = element;
+                }}
+                type="button"
+                role="radio"
+                aria-checked={theme === option.value}
+                tabIndex={theme === option.value ? 0 : -1}
+                onClick={() => changeTheme(option.value)}
+                className={`min-h-11 flex-1 whitespace-nowrap rounded-lg px-3 text-subhead ${
+                  theme === option.value
+                    ? "bg-accent-fill font-semibold text-on-accent"
+                    : "text-ink"
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          {themeMessage !== null ? (
+            <p role="alert" className="mt-2 text-footnote text-danger">
+              {themeMessage}
+            </p>
           ) : null}
         </div>
-        {message !== null ? <p className="text-accent">{message}</p> : null}
-        <p className="text-xs text-ink-2">
-          Cookie 仅用于字幕请求，只发送至本站 Worker 的字幕接口（/api/bili/subtitles）；从不随贡献或统计上传；推荐自托管 Worker。
-        </p>
-        <label className="flex min-h-11 items-center gap-2">
-          <input type="checkbox" checked={wakeLock} onChange={(e) => void toggleWakeLock(e.currentTarget.checked)} />
-          歌词页保持屏幕常亮
-        </label>
-      </section>
-      <section className="space-y-2 rounded-xl border border-line bg-surface p-4 text-sm">
-        <h2 className="font-serif-cn text-lg font-bold">存储与离线</h2>
-        <p className="text-ink-2">
-          已缓存 {cacheRows.length} 首 · {formatBytes(totalCacheBytes)}
-          {storageEstimate !== null
-            ? ` · 已用 ${formatBytes(storageEstimate.usage)} / 配额 ${formatBytes(storageEstimate.quota)}`
-            : ""}
-        </p>
-        {overCap ? (
-          <p className="text-accent">
-            <span aria-hidden="true">●</span> 已超过 1 GB 软上限，建议清理最久未听的缓存。
+      </InsetGroup>
+
+      <InsetGroup title="资料库">
+        <div className="space-y-2 px-4 py-3 text-subhead">
+          <p className="text-ink-2">
+            版本：{sync.releaseVersion !== null ? `r${sync.releaseVersion}` : "未同步"} · 上次同步：
+            {formatTime(sync.lastSyncedAt)}
           </p>
-        ) : null}
-        {cacheRows.length > 0 ? (
-          <button type="button" onClick={() => void cleanOldest()} className="min-h-11 rounded-lg border border-line px-4">
-            一键清理最久未听
-          </button>
-        ) : null}
-        {groups.length > 0 ? (
-          <ul className="divide-y divide-line rounded-lg border border-line">
-            {groups.map(([eventId, group]) => (
-              <li key={eventId} className="flex min-h-11 items-center gap-3 px-3 py-2">
-                <span className="flex-1 truncate">{eventTitleOf(eventId)}</span>
-                <span className="text-xs text-ink-2">
-                  {group.count} 首 · {formatBytes(group.bytes)}
-                </span>
-                <button
-                  type="button"
-                  aria-label="删除该场缓存"
-                  onClick={() => void removeEventCache(eventId)}
-                  className="min-h-11 px-2 text-xs text-ink-2"
-                >
-                  删除
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-xs text-ink-2">还没有缓存任何音频。</p>
-        )}
-        <label className="flex min-h-11 items-center gap-2">
+          {sync.error ? <p className="text-danger">最近错误：{sync.error}</p> : null}
+          <Button variant="filled" onClick={() => void checkUpdates(true)} disabled={sync.running}>
+            {sync.running ? "检查中…" : "检查更新"}
+          </Button>
+        </div>
+      </InsetGroup>
+
+      <InsetGroup title="歌词与隐私">
+        <div className="space-y-3 px-4 py-3 text-subhead">
+          <p className="text-ink-2">
+            {savedCookie !== null ? `已保存（尾号 ${savedCookie.slice(-4)}）` : "未配置 Cookie"}
+          </p>
           <input
-            type="checkbox"
-            checked={autoCacheOnWifi}
-            onChange={(e) => void toggleAutoCache(e.currentTarget.checked)}
+            aria-label="B站 Cookie"
+            value={cookieInput}
+            onChange={(e) => setCookieInput(e.currentTarget.value)}
+            placeholder="粘贴 B站 Cookie（需包含 SESSDATA）"
+            className="min-h-11 w-full rounded-[10px] bg-fill px-3 py-2 text-body text-ink placeholder:text-ink-2"
           />
-          仅在 Wi-Fi 下自动缓存正在播放的曲目
-        </label>
-        {cacheMessage !== null ? <p className="text-accent">{cacheMessage}</p> : null}
-        <p className="text-xs text-ink-2">离线缓存只存音频文件与曲目信息，不上传任何数据。</p>
-      </section>
-      <section className="space-y-1 rounded-xl border border-line bg-surface p-4 text-sm text-ink-2">
-        <h2 className="font-serif-cn text-lg font-bold text-ink">关于</h2>
-        <p>演出资料来自 fddm 公共资料库（CC BY 4.0），整理者：蛋黄猫、Ray。</p>
-        <p>B站 视频版权归原作者所有；本应用仅做个人流式收听，不在服务端存储或再分发。</p>
-      </section>
+          <div className="flex gap-2">
+            <Button variant="filled" onClick={() => void saveCookie()}>
+              保存 Cookie
+            </Button>
+            {savedCookie !== null ? (
+              <Button variant="destructive" onClick={() => void clearCookie()}>
+                清除
+              </Button>
+            ) : null}
+          </div>
+          {message !== null ? <p className="text-danger">{message}</p> : null}
+          <p className="text-footnote text-ink-2">
+            Cookie 仅用于字幕请求，只发送至本站 Worker 的字幕接口（/api/bili/subtitles）；从不随贡献或统计上传；推荐自托管 Worker。
+          </p>
+          <div className="flex min-h-11 items-center justify-between gap-3">
+            <span className="text-body text-ink">歌词页保持屏幕常亮</span>
+            <Switch
+              checked={wakeLock}
+              onChange={(checked) => void toggleWakeLock(checked)}
+              aria-label="歌词页保持屏幕常亮"
+            />
+          </div>
+        </div>
+      </InsetGroup>
+
+      <InsetGroup title="存储与离线">
+        <div className="space-y-3 px-4 py-3 text-subhead">
+          <p className="text-ink-2">
+            已缓存 {cacheRows.length} 首 · {formatBytes(totalCacheBytes)}
+            {storageEstimate !== null
+              ? ` · 已用 ${formatBytes(storageEstimate.usage)} / 配额 ${formatBytes(storageEstimate.quota)}`
+              : ""}
+          </p>
+          {overCap ? (
+            <p className="text-danger">
+              <span aria-hidden="true">●</span> 已超过 1 GB 软上限，建议清理最久未听的缓存。
+            </p>
+          ) : null}
+          {cacheRows.length > 0 ? (
+            <Button variant="tinted" onClick={() => void cleanOldest()}>
+              一键清理最久未听
+            </Button>
+          ) : null}
+          {groups.length > 0 ? (
+            <ul className="divide-y divide-line rounded-[10px] bg-fill">
+              {groups.map(([eventId, group]) => (
+                <li key={eventId} className="flex min-h-11 items-center gap-3 px-3 py-2">
+                  <span className="flex-1 truncate text-body text-ink">{eventTitleOf(eventId)}</span>
+                  <span className="tabular shrink-0 text-caption text-ink-2">
+                    {group.count} 首 · {formatBytes(group.bytes)}
+                  </span>
+                  <Button
+                    variant="plain"
+                    aria-label="删除该场缓存"
+                    onClick={() => void removeEventCache(eventId)}
+                    className="min-h-11 px-2 text-caption"
+                  >
+                    删除
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-footnote text-ink-2">还没有缓存任何音频。</p>
+          )}
+          <div className="flex min-h-11 items-center justify-between gap-3">
+            <span className="text-body text-ink">仅在 Wi-Fi 下自动缓存正在播放的曲目</span>
+            <Switch
+              checked={autoCacheOnWifi}
+              onChange={(checked) => void toggleAutoCache(checked)}
+              aria-label="仅在 Wi-Fi 下自动缓存"
+            />
+          </div>
+          {cacheMessage !== null ? <p className="text-danger">{cacheMessage}</p> : null}
+          <p className="text-footnote text-ink-2">离线缓存只存音频文件与曲目信息，不上传任何数据。</p>
+        </div>
+      </InsetGroup>
+
+      <InsetGroup title="关于">
+        <div className="space-y-1 px-4 py-3 text-footnote text-ink-2">
+          <p>演出资料来自 fddm 公共资料库（CC BY 4.0），整理者：蛋黄猫、Ray。</p>
+          <p>B站 视频版权归原作者所有；本应用仅做个人流式收听，不在服务端存储或再分发。</p>
+        </div>
+      </InsetGroup>
     </div>
   );
 }
