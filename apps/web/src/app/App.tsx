@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { BrowserRouter, Route, Routes } from "react-router";
 import { ErrorBoundary } from "../components/ErrorBoundary";
-import { Shell } from "../components/Shell";
+import { AppChrome } from "./AppChrome";
 import { useCatalogStore } from "../lib/catalogStore";
 import { restoreQueueFromSession } from "../lib/playerStore";
 import { applyTheme, loadThemePreference } from "../lib/theme";
@@ -30,7 +30,7 @@ export function AppRoutes() {
     };
   }, []);
   return (
-    <Shell>
+    <AppChrome>
       <ErrorBoundary>
         <Routes>
           <Route path="/" element={<HomePage />} />
@@ -41,7 +41,7 @@ export function AppRoutes() {
           <Route path="/me/contributions" element={<ContributionsPage />} />
         </Routes>
       </ErrorBoundary>
-    </Shell>
+    </AppChrome>
   );
 }
 

@@ -1,9 +1,12 @@
 import { Link } from "react-router";
+import { useIsDesktop } from "../app/useIsDesktop";
 import { coverColors } from "../lib/cover";
 import { setlistMatchLabel } from "../lib/format";
 import { usePlayerStore } from "../lib/playerStore";
+import { BackwardEnd, ForwardEnd, Pause, Play } from "./icons";
 
 export function MiniPlayer() {
+  const desktop = useIsDesktop();
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
   const playing = usePlayerStore((s) => s.playing);
@@ -19,36 +22,40 @@ export function MiniPlayer() {
   const [from, to] = coverColors(track.eventId);
   const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
   return (
-    <div className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface">
-      <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-2">
+    <div
+      data-testid="mini-player"
+      className={`fixed right-0 z-30 material-bar hairline-t rise-in ${desktop ? "bottom-0 left-60" : "left-0"}`}
+      style={desktop ? undefined : { bottom: "calc(49px + env(safe-area-inset-bottom))" }}
+    >
+      <div aria-hidden="true" className="absolute inset-x-0 top-0 h-0.5 bg-line">
+        <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
+      </div>
+      <div className={`mx-auto flex h-14 items-center gap-3 px-4 ${desktop ? "max-w-[840px] px-6" : ""}`}>
         <div
           aria-hidden="true"
           className="h-10 w-10 shrink-0 rounded-lg"
-          style={{ background: `linear-gradient(135deg, ${from}, ${to})` }}
+          style={{ background: `linear-gradient(140deg, ${from}, ${to})` }}
         />
         <Link to="/player" className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{loading ? "加载中…" : track.title}</p>
-          <p className="truncate text-xs text-ink-2">
+          <p className="truncate text-headline text-ink">{loading ? "加载中…" : track.title}</p>
+          <p className="truncate text-footnote text-ink-2">
             {track.setlistMatch ? setlistMatchLabel(track.setlistMatch) : track.sourceLabel}
           </p>
         </Link>
-        <button type="button" aria-label="上一首" onClick={prev} className="min-h-11 min-w-11 p-2 text-ink-2">
-          ⏮
+        <button type="button" aria-label="上一首" onClick={prev} className="flex h-11 w-11 items-center justify-center text-ink">
+          <BackwardEnd size={20} />
         </button>
         <button
           type="button"
           aria-label={playing ? "暂停" : "播放"}
           onClick={toggle}
-          className="min-h-11 min-w-11 p-2 text-lg"
+          className="flex h-11 w-11 items-center justify-center text-ink"
         >
-          {playing ? "⏸" : "▶"}
+          {playing ? <Pause size={26} /> : <Play size={26} />}
         </button>
-        <button type="button" aria-label="下一首" onClick={next} className="min-h-11 min-w-11 p-2 text-ink-2">
-          ⏭
+        <button type="button" aria-label="下一首" onClick={next} className="flex h-11 w-11 items-center justify-center text-ink">
+          <ForwardEnd size={20} />
         </button>
-      </div>
-      <div aria-hidden="true" className="h-0.5 bg-line">
-        <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );

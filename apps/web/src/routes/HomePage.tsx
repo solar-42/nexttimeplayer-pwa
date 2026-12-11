@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { EventCard } from "../components/EventCard";
 import { EmptyState } from "../components/EmptyState";
+import { PageHeader } from "../components/PageHeader";
 import { SearchBox } from "../components/SearchBox";
 import { EventListSkeleton } from "../components/Skeleton";
 import { getSearchIndex, useCatalogStore } from "../lib/catalogStore";
@@ -23,6 +24,7 @@ export function HomePage() {
 
   return (
     <div className="space-y-6">
+      <PageHeader title="NextTimePlayer" />
       <SearchBox value={query} onChange={setQuery} />
       {sync.error && events.length > 0 ? (
         <p className="text-sm text-accent">资料库同步失败：{sync.error}（当前显示本地缓存内容）</p>

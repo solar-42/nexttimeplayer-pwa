@@ -1,0 +1,53 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Link } from "react-router";
+import { useIsDesktop } from "../app/useIsDesktop";
+import { ChevronLeft } from "./icons";
+import { NavBar } from "./NavBar";
+
+export function PageHeader({
+  title,
+  back,
+  actions,
+}: {
+  title: string;
+  back?: { to: string; label: string };
+  actions?: ReactNode;
+}) {
+  const desktop = useIsDesktop();
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    setSlot(document.getElementById("page-header-slot"));
+  }, [desktop]);
+
+  if (desktop) {
+    const row = (
+      <header className="flex items-center gap-3 py-2">
+        {back !== undefined ? (
+          <Link
+            to={back.to}
+            className="flex shrink-0 items-center gap-0.5 text-subhead text-accent-text"
+          >
+            <ChevronLeft size={17} />
+            {back.label}
+          </Link>
+        ) : null}
+        <h1 className="min-w-0 flex-1 truncate text-title2 font-bold text-ink">{title}</h1>
+        {actions !== undefined ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+      </header>
+    );
+    return slot !== null ? createPortal(row, slot) : row;
+  }
+
+  if (back !== undefined) {
+    return <NavBar back={back} title={title} actions={actions} />;
+  }
+
+  return (
+    <header className="pb-4 pt-2">
+      <h1 className="text-large-title text-ink">{title}</h1>
+      {actions !== undefined ? <div className="mt-3">{actions}</div> : null}
+    </header>
+  );
+}

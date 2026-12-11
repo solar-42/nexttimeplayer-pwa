@@ -1,15 +1,15 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
-import { Shell } from "../components/Shell";
+import { AppChrome } from "../app/AppChrome";
 
-describe("Shell 无障碍地标", () => {
+describe("AppChrome 无障碍地标", () => {
   it("提供 main 地标、命名导航与跳转链接", () => {
     render(
       <MemoryRouter>
-        <Shell>
+        <AppChrome>
           <p>页面内容</p>
-        </Shell>
+        </AppChrome>
       </MemoryRouter>,
     );
     const main = screen.getByRole("main");
@@ -25,9 +25,9 @@ describe("Shell 无障碍地标", () => {
   it("点击跳转链接后焦点移动到 main", () => {
     render(
       <MemoryRouter>
-        <Shell>
+        <AppChrome>
           <p>页面内容</p>
-        </Shell>
+        </AppChrome>
       </MemoryRouter>,
     );
     const main = screen.getByRole("main");
