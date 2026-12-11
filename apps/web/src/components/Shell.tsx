@@ -13,8 +13,14 @@ export function Shell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   return (
     <div className="min-h-dvh">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:text-ink"
+      >
+        跳到主要内容
+      </a>
       <header className="border-b border-line bg-surface">
-        <nav className="mx-auto flex max-w-3xl items-center gap-5 p-4">
+        <nav aria-label="主导航" className="mx-auto flex max-w-3xl items-center gap-5 p-4">
           <Link to="/" className="font-serif-cn text-lg font-bold">
             NextTimePlayer
           </Link>
@@ -38,7 +44,9 @@ export function Shell({ children }: { children: ReactNode }) {
       </header>
       <OfflineBanner />
       <UpdateBanner />
-      <div className="mx-auto max-w-3xl p-4 pb-24">{children}</div>
+      <main id="main-content" className="mx-auto max-w-3xl p-4 pb-24">
+        {children}
+      </main>
       {pathname === "/player" ? null : <MiniPlayer />}
     </div>
   );
