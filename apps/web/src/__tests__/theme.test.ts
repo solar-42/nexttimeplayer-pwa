@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { db } from "../lib/db";
+import { db, DEFAULT_SETTINGS } from "../lib/db";
 import {
   applyTheme,
+  bootstrapTheme,
+  getCurrentPreference,
+  handleSystemThemeChange,
+  loadThemePreference,
   readCachedTheme,
   resolveTheme,
   saveThemePreference,
+  watchSystemTheme,
 } from "../lib/theme";
 
 function stubMatchMedia(matches: boolean): void {
@@ -17,6 +22,32 @@ function stubMatchMedia(matches: boolean): void {
       removeEventListener: () => undefined,
     }),
   );
+}
+
+type MediaChangeListener = (event: { matches: boolean }) => void;
+
+// 可手动触发 change 的 matchMedia 桩：记录注册的 listener 与移除操作，供系统主题切换测试使用
+function stubControllableMatchMedia(initialMatches: boolean): {
+  setMatches: (matches: boolean) => void;
+} {
+  let listener: MediaChangeListener | undefined;
+  const query = {
+    matches: initialMatches,
+    media: "(prefers-color-scheme: dark)",
+    addEventListener: (type: string, callback: MediaChangeListener) => {
+      if (type === "change") listener = callback;
+    },
+    removeEventListener: (type: string, callback: MediaChangeListener) => {
+      if (type === "change" && listener === callback) listener = undefined;
+    },
+  };
+  vi.stubGlobal("matchMedia", () => query);
+  return {
+    setMatches(matches: boolean) {
+      query.matches = matches;
+      listener?.({ matches });
+    },
+  };
 }
 
 function themeColorContents(): string[] {
@@ -91,5 +122,56 @@ describe("saveThemePreference", () => {
     expect(row?.theme).toBe("dark");
     expect(localStorage.getItem("ntp.theme")).toBe("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
+  });
+});
+
+describe("bootstrapTheme", () => {
+  it("按本地缓存首帧应用 data-theme 与 theme-color", () => {
+    stubMatchMedia(false);
+    localStorage.setItem("ntp.theme", "dark");
+    bootstrapTheme();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(themeColorContents()).toEqual(["#0b0b0f", "#0b0b0f"]);
+  });
+});
+
+describe("loadThemePreference", () => {
+  it("从 IndexedDB 读取偏好，无记录时回落 system", async () => {
+    await db.settings.put({ ...DEFAULT_SETTINGS, theme: "light" });
+    expect(await loadThemePreference()).toBe("light");
+    await db.settings.clear();
+    expect(await loadThemePreference()).toBe("system");
+  });
+});
+
+describe("watchSystemTheme", () => {
+  it("系统主题变化时回调收到 matches，dispose 后不再回调", () => {
+    const system = stubControllableMatchMedia(false);
+    const received: boolean[] = [];
+    const dispose = watchSystemTheme((prefersDark) => {
+      received.push(prefersDark);
+    });
+    system.setMatches(true);
+    expect(received).toEqual([true]);
+    dispose();
+    system.setMatches(false);
+    expect(received).toEqual([true]);
+  });
+});
+
+describe("handleSystemThemeChange", () => {
+  it("仅跟随系统时按系统偏好重新应用，强制主题保持不变", () => {
+    const system = stubControllableMatchMedia(false);
+    applyTheme("system");
+    expect(getCurrentPreference()).toBe("system");
+    system.setMatches(true);
+    handleSystemThemeChange();
+    expect(themeColorContents()).toEqual(["#0b0b0f", "#0b0b0f"]);
+    applyTheme("dark");
+    system.setMatches(false);
+    handleSystemThemeChange();
+    expect(getCurrentPreference()).toBe("dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(themeColorContents()).toEqual(["#0b0b0f", "#0b0b0f"]);
   });
 });

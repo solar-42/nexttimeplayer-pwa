@@ -15,6 +15,9 @@ export const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
   { value: "dark", label: "深色" },
 ];
 
+// 模块级真源：记录最近一次应用的偏好，供系统主题切换守卫使用，避免回读 localStorage
+let currentPreference: ThemePreference = "system";
+
 function isThemePreference(value: unknown): value is ThemePreference {
   return value === "system" || value === "light" || value === "dark";
 }
@@ -30,6 +33,8 @@ export function resolveTheme(pref: ThemePreference, prefersDark: boolean): Resol
 }
 
 export function applyTheme(pref: ThemePreference): void {
+  currentPreference = pref;
+  if (typeof document === "undefined") return;
   const root = document.documentElement;
   if (pref === "system") {
     delete root.dataset.theme;
@@ -40,6 +45,10 @@ export function applyTheme(pref: ThemePreference): void {
   for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
     meta.setAttribute("content", THEME_COLORS[resolved]);
   }
+}
+
+export function getCurrentPreference(): ThemePreference {
+  return currentPreference;
 }
 
 export function readCachedTheme(): ThemePreference {
@@ -70,6 +79,10 @@ export async function saveThemePreference(pref: ThemePreference): Promise<void> 
     // 缓存失败不影响 IndexedDB 持久化
   }
   applyTheme(pref);
+}
+
+export function handleSystemThemeChange(): void {
+  if (currentPreference === "system") applyTheme("system");
 }
 
 export function watchSystemTheme(onChange: (prefersDark: boolean) => void): () => void {

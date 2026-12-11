@@ -101,15 +101,15 @@ describe("外观主题", () => {
     await waitFor(async () => {
       const row = await db.settings.get(1);
       expect(row?.theme).toBe("dark");
+      expect(document.documentElement.dataset.theme).toBe("dark");
     });
     expect(dark).toHaveAttribute("aria-checked", "true");
-    expect(document.documentElement.dataset.theme).toBe("dark");
     fireEvent.click(screen.getByRole("radio", { name: "跟随系统" }));
     await waitFor(async () => {
       const row = await db.settings.get(1);
       expect(row?.theme).toBe("system");
+      expect(document.documentElement.dataset.theme).toBeUndefined();
     });
-    expect(document.documentElement.dataset.theme).toBeUndefined();
     localStorage.clear();
   });
 });
