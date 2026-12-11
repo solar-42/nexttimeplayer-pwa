@@ -18,6 +18,7 @@ describe("SettingsPage 歌词与隐私", () => {
     await user.type(input, "foo=bar");
     await user.click(screen.getByRole("button", { name: "保存 Cookie" }));
     expect(await screen.findByText("Cookie 需包含 SESSDATA")).toBeInTheDocument();
+    expect((await screen.findByText("Cookie 需包含 SESSDATA")).className).toContain("text-danger");
     await user.clear(input);
     await user.type(input, "SESSDATA=abcdef1234");
     await user.click(screen.getByRole("button", { name: "保存 Cookie" }));
@@ -81,6 +82,7 @@ describe("SettingsPage 存储与离线", () => {
     await user.click(screen.getByRole("button", { name: "一键清理最久未听" }));
     await vi.waitFor(async () => expect(await db.audioCache.count()).toBe(0));
     expect(await screen.findByText(/已清理 1 首/)).toBeInTheDocument();
+    expect((await screen.findByText(/已清理 1 首/)).className).toContain("text-success");
   });
 
   it("persists the Wi-Fi auto-cache toggle", async () => {

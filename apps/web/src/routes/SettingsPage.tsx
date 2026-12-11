@@ -221,7 +221,9 @@ export function SettingsPage() {
               </Button>
             ) : null}
           </div>
-          {message !== null ? <p className="text-danger">{message}</p> : null}
+          {message !== null ? (
+            <p className={message.startsWith("已") ? "text-success" : "text-danger"}>{message}</p>
+          ) : null}
           <p className="text-footnote text-ink-2">
             Cookie 仅用于字幕请求，只发送至本站 Worker 的字幕接口（/api/bili/subtitles）；从不随贡献或统计上传；推荐自托管 Worker。
           </p>
@@ -245,9 +247,7 @@ export function SettingsPage() {
               : ""}
           </p>
           {overCap ? (
-            <p className="text-danger">
-              <span aria-hidden="true">●</span> 已超过 1 GB 软上限，建议清理最久未听的缓存。
-            </p>
+            <p className="text-danger">已超过 1 GB 软上限，建议清理最久未听的缓存。</p>
           ) : null}
           {cacheRows.length > 0 ? (
             <Button variant="tinted" onClick={() => void cleanOldest()}>
@@ -284,7 +284,7 @@ export function SettingsPage() {
               aria-label="仅在 Wi-Fi 下自动缓存正在播放的曲目"
             />
           </div>
-          {cacheMessage !== null ? <p className="text-danger">{cacheMessage}</p> : null}
+          {cacheMessage !== null ? <p className="text-success">{cacheMessage}</p> : null}
           <p className="text-footnote text-ink-2">离线缓存只存音频文件与曲目信息，不上传任何数据。</p>
         </div>
       </InsetGroup>

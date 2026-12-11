@@ -111,7 +111,7 @@ export function PlayerPage() {
       <div className={desktop ? "grid grid-cols-[320px_1fr] items-start gap-10" : "space-y-8"}>
         <div
           aria-hidden="true"
-          className={`aspect-square rounded-2xl shadow-lg ${desktop ? "w-80" : "mx-auto w-56"}`}
+          className={`aspect-square rounded-2xl shadow-lg ${desktop ? "w-80" : "mx-auto w-[280px]"}`}
           style={{ background: `linear-gradient(135deg, ${from}, ${to})` }}
         />
         <div className="space-y-8">
