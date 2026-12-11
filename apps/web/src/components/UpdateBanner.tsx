@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { setupServiceWorker, type UpdateHandle } from "../lib/pwa";
+import { Banner } from "./ui/Banner";
 
 export function UpdateBanner() {
   const [ready, setReady] = useState(false);
@@ -11,15 +12,15 @@ export function UpdateBanner() {
   }, []);
   if (!ready) return null;
   return (
-    <div role="status" className="border-b border-line bg-accent/10 px-4 py-2 text-center text-sm">
+    <Banner role="status">
       有新版本，
       <button
         type="button"
         onClick={() => handle?.applyUpdate()}
-        className="min-h-11 px-1 font-medium text-accent underline"
+        className="min-h-11 px-1 font-semibold text-accent-text underline"
       >
         点击刷新
       </button>
-    </div>
+    </Banner>
   );
 }

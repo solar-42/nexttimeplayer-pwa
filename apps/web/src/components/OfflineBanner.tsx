@@ -1,11 +1,13 @@
 import { useOnline } from "../lib/network";
+import { WifiSlash } from "./icons";
+import { Banner } from "./ui/Banner";
 
 export function OfflineBanner() {
   const online = useOnline();
   if (online) return null;
   return (
-    <div role="status" className="border-b border-line bg-surface px-4 py-2 text-center text-sm text-accent">
+    <Banner role="status" icon={<WifiSlash size={20} />}>
       离线模式
-    </div>
+    </Banner>
   );
 }
