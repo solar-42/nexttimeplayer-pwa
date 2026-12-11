@@ -66,7 +66,7 @@ describe("pages", () => {
   it("lists events on the timeline", async () => {
     renderAt("/events");
     expect(await screen.findByText("长春站巡演")).toBeInTheDocument();
-    expect(screen.getByText("2022")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "2022" })).toBeInTheDocument();
   });
 
   it("searches by song title from home", async () => {

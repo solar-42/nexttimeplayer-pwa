@@ -2,17 +2,20 @@ import { SelectField } from "./ui/SelectField";
 import { Switch } from "./ui/Switch";
 
 interface Filters {
+  year: string;
   city: string;
   performanceType: string;
   hasBilibili: boolean;
 }
 
 export function FilterBar({
+  years,
   cities,
   types,
   filters,
   onChange,
 }: {
+  years: string[];
   cities: string[];
   types: string[];
   filters: Filters;
@@ -20,6 +23,15 @@ export function FilterBar({
 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-2 rounded-xl bg-surface px-3">
+      <SelectField label="按年份筛选" value={filters.year} onChange={(year) => onChange({ ...filters, year })}>
+        <option value="">全部年份</option>
+        {years.map((year) => (
+          <option key={year} value={year}>
+            {year}
+          </option>
+        ))}
+      </SelectField>
+      <span aria-hidden="true" className="h-5 w-px bg-line" />
       <SelectField label="按城市筛选" value={filters.city} onChange={(city) => onChange({ ...filters, city })}>
         <option value="">全部城市</option>
         {cities.map((city) => (
