@@ -8,12 +8,13 @@
 
 ## 状态
 
-M1 数据层已合入 main；M2 播放层、M3 歌词层、M4 离线/PWA 层、M5 贡献层与 M6 打磨已完成，待真机冒烟。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
+M1 数据层已合入 main；M2 播放层、M3 歌词层、M4 离线/PWA 层、M5 贡献层与 M6 打磨已完成，真机冒烟进行中（匿名贡献通道已通过，见 M5 冒烟备注）。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
 
 - ✅ M3 歌词层：Cookie 设置、字幕轨、歌词视图、降级（2026-12-10）
 - ✅ M4 离线层：Service Worker 外壳与音频缓存、存储治理、PWA 更新提示（2026-12-11）
 - ✅ M5 贡献层：双通道路径（GitHub 署名 / 无账号 Worker 代提交）、详情页贡献面板、我的贡献（2026-12-11）
 - ✅ M6 打磨：双主题三态、无障碍（跳转链接/焦点环/地标/减弱动效）、离线横幅、骨架屏与缓冲环、安装引导与 PNG 图标、CSP 与部署文档（2026-12-11）
+- ✅ 部署与配置：<https://live.solar42.cc>（Cloudflare Pages + 自定义域）；GitHub Actions 自动部署（`ci` 通过后自动上线）；GitHub App / Turnstile / OAuth 变量已配置，匿名贡献通道真机验证通过（2026-12-11）
 
 ## 架构概览
 
@@ -90,6 +91,8 @@ pnpm dev
 - [ ] 重复贡献：同一演出已有进行中 PR 时出现行内二次确认
 - [ ] 离线：断网时贡献面板显示「需要联网完成贡献」且按钮禁用
 - [ ] 限流：短时间大量提交触发「提交过于频繁，请稍后再试」（KV 未绑定时跳过）
+
+> 2026-12-11 真机验证记录：无账号通道提交成功——upstream 出现 `app/nexttimeplayer-bot` 的 PR #7（标题 `视频补充：…`，分支 `bot/contribute/…`，验证后已关闭），实证 GitHub App（ID/私钥）与 Turnstile（site key + 服务端 secret）配置有效，`视频补充` 的正常 B站 链接提交已确认可用；b23.tv 短链拒绝与其余条目待后续冒烟。
 
 ## M6 验收清单（手动，桌面 + 真机各一轮）
 - [ ] Lighthouse（Chrome 隐身窗口、https 域名）PWA 可安装为绿色；Manifest 中 192/512 图标均成功加载。
