@@ -131,6 +131,16 @@ pnpm dev
 
 > 若改用 Dashboard「连接 Git」自动构建：项目根目录须设为 `apps/web`、构建输出目录设为 `dist`，`functions/` 才会落在项目根目录下被识别；本仓库推荐上述 Wrangler 直传方式。
 
+#### 自动部署（GitHub Actions，推荐）
+
+`.github/workflows/deploy.yml`：`main` 推送后 `ci` 通过即自动构建并部署到生产（项目 `nexttimeplayer-pwa`，分支 `main`），无需本地执行 Wrangler；也可在 Actions → deploy → Run workflow 手动触发。
+
+前提配置（一次性）：
+
+1. Cloudflare Dashboard → My Profile → API Tokens → Create Token → 自定义令牌：权限 `Account` · `Cloudflare Pages` · `Edit`，账号资源选当前账号。
+2. GitHub 仓库 → Settings → Secrets and variables → Actions → New repository secret：`CLOUDFLARE_API_TOKEN`（账户 ID 已在 workflow 中固定，非机密）。
+3. 构建变量（Variables，非 Secrets；未配置时构建仍成功，但对应前端功能关闭）：`VITE_GITHUB_CLIENT_ID`、`VITE_TURNSTILE_SITE_KEY`——直传部署的 `VITE_` 变量在 Actions 构建时注入，Cloudflare 项目 Settings 中的同名变量不参与构建。
+
 ### 2. 环境变量与密钥
 
 | 名称 | 类型 | 说明 |
@@ -141,7 +151,7 @@ pnpm dev
 | `VITE_TURNSTILE_SITE_KEY` | 变量（构建时注入） | Turnstile 站点 key；未配置时前端不展示机器人校验组件 |
 | `TURNSTILE_SECRET` | Secret | Turnstile 服务端校验密钥 |
 
-> `VITE_` 前缀变量在构建时写入前端产物；其余变量仅 Functions 运行时可见。
+> `VITE_` 前缀变量在构建时写入前端产物（GitHub Actions 部署时取自仓库 Variables，见第 1 节自动部署）；其余变量仅 Functions 运行时可见。
 
 ### 3. KV 与限流
 
