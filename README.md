@@ -4,6 +4,8 @@
 
 免登录使用：同步资料库快照与增量、快速定位演出、浏览歌词歌单、从 B站 视频提取纯音频播放（支持字幕歌词），并可直接在网页内发起对资料库仓库的 PR 纠错与补充。
 
+**在线使用**：<https://live.solar42.cc>
+
 ## 状态
 
 M1 数据层已合入 main；M2 播放层、M3 歌词层、M4 离线/PWA 层、M5 贡献层与 M6 打磨已完成，待真机冒烟。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
@@ -100,6 +102,8 @@ pnpm dev
 - [ ] 线上响应头含 CSP；Turnstile、B站播放、字幕与贡献提交在 CSP 下均正常。
 
 ## 部署（Cloudflare Pages）
+
+> 当前生产部署：<https://live.solar42.cc>（项目 `nexttimeplayer-pwa`，自定义域；原生地址 <https://nexttimeplayer-pwa.pages.dev>）。
 
 ### 1. 创建 Pages 项目与部署
 
