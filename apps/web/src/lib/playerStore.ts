@@ -5,7 +5,7 @@ import { timeoutSignal } from "./abort";
 import { audioCacheKey, cacheTrack, getCachedMeta, listCached } from "./audioCache";
 import { biliApi, isBilibiliUrl } from "./bili";
 import { coverDataUrl } from "./cover";
-import { getSettings, type SettingRow } from "./db";
+import { getSettings, type AudioCacheMeta, type SettingRow } from "./db";
 import { buildQueue, type BiliSource } from "./matching";
 import { getNetworkInformation, isWifiLike } from "./network";
 
@@ -181,6 +181,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (get().currentIndex < 0) return;
     retried = false;
     streamFallback = false;
+    prefillFallback = false;
     set({ error: null });
     void loadCurrent();
   },
@@ -200,6 +201,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     lastEventRequest = null;
     retried = false;
     streamFallback = false;
+    prefillFallback = false;
+    recoveryToken = null;
     loadToken += 1;
     audio.pause();
     audio.removeAttribute("src");
@@ -241,6 +244,9 @@ let lastEventRequest: EventRecord | null = null;
 let autoCacheTimer: ReturnType<typeof setTimeout> | null = null;
 // 缓存条目被系统回收时换在线地址重试，仅对当前曲目生效
 let streamFallback = false;
+// 当前曲目已进入「整段下载兜底」，避免并发重复启动
+let prefillFallback = false;
+let recoveryToken: number | null = null;
 
 const OFFLINE_ORIGIN = "https://offline.local/";
 
@@ -293,6 +299,8 @@ function armWatchdog(token: number): void {
     if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
     // Safari 逐段拉流每段都有 TTFB：只要缓冲还在增长就说明流仍在推进，重新计时而不是判死
     const bufferedEnd = bufferedEndOf(audio);
+    const src = audio.currentSrc || audio.src;
+    const streamSrc = src !== "" && !src.startsWith(OFFLINE_ORIGIN);
     if (bufferedEnd > lastBufferedEnd) {
       lastBufferedEnd = bufferedEnd;
       stalledTicks = 0;
@@ -300,7 +308,11 @@ function armWatchdog(token: number): void {
       return;
     }
     stalledTicks += 1;
-    if (stalledTicks === 1 && !retried) {
+    // 在线流一个字节都不到：并发启动整段下载兜底，不再只等这条可能已黑洞的转发连接
+    if (streamSrc && bufferedEnd === 0 && stalledTicks === 1) {
+      void startPrefillRecovery(token);
+    }
+    if (stalledTicks === 1 && !retried && bufferedEnd > 0) {
       retried = true;
       audio.load();
       void audio.play().catch(() => undefined);
@@ -309,7 +321,12 @@ function armWatchdog(token: number): void {
       watchdogTimer = setTimeout(tick, PLAYER_TIMINGS.watchdogMs);
       return;
     }
-    if (stalledTicks >= 2) {
+    // 中段停滞且已重试过一次：同样转整段下载兜底
+    if (stalledTicks >= 2 && streamSrc && !prefillFallback) {
+      void startPrefillRecovery(token);
+    }
+    // 兜底下载在途时不判死，由它的最终结果决定切缓存还是报错
+    if (stalledTicks >= 2 && recoveryToken !== token) {
       failPlayback();
       return;
     }
@@ -364,15 +381,40 @@ function isWebKitMedia(): boolean {
 // WebKit 媒体加载器要么逐段拉流、要么抱住一个慢响应，中途无法把 200 变成可播；
 // 页面侧先整段写入缓存再设 src，能看到真实下载进度，也不依赖 SW 长时间占住媒体请求，
 // 移动网络下比「SW 等 15s 再回退透传」可靠
-async function prefillTrack(track: Track): Promise<void> {
+async function prefillTrack(track: Track): Promise<AudioCacheMeta | undefined> {
   try {
     await cacheTrack(
       { bvid: track.bvid, cid: track.cid, title: track.title, eventId: track.eventId },
       { signal: timeoutSignal(PLAYER_TIMINGS.prefetchMs) },
     );
+    return await getCachedMeta(track.bvid, track.cid).catch(() => undefined);
   } catch {
     // 预取失败照旧回退在线拉流，交给看门狗与 SW 兜底
+    return undefined;
   }
+}
+
+// 在线流转发链路卡死时的兜底：并行整段下载（不打断当前流，先出声者胜），
+// 下载完成且流仍未就绪时切到缓存播放；Chrome 走转发流的唯一成功路径就此与 Safari 对齐
+async function startPrefillRecovery(token: number): Promise<void> {
+  if (prefillFallback) return;
+  const state = usePlayerStore.getState();
+  const track = state.queue[state.currentIndex];
+  if (track === undefined) return;
+  prefillFallback = true;
+  recoveryToken = token;
+  const meta = await prefillTrack(track);
+  if (recoveryToken === token) recoveryToken = null;
+  if (token !== loadToken) return;
+  if (meta === undefined) {
+    failPlayback();
+    return;
+  }
+  // 流已自行恢复出声则让它继续，缓存留给重播
+  if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
+  retried = false;
+  streamFallback = false;
+  void loadCurrent();
 }
 
 async function loadCurrent(): Promise<void> {
@@ -383,6 +425,7 @@ async function loadCurrent(): Promise<void> {
     lastTrackKey = track.trackKey;
     retried = false;
     streamFallback = false;
+    prefillFallback = false;
   }
   const token = ++loadToken;
   // 预取期间可能持续数十秒，旧曲目不应继续出声
@@ -394,9 +437,7 @@ async function loadCurrent(): Promise<void> {
   let cached = await getCachedMeta(track.bvid, track.cid).catch(() => undefined);
   if (token !== loadToken) return;
   if (cached === undefined && isWebKitMedia()) {
-    await prefillTrack(track);
-    if (token !== loadToken) return;
-    cached = await getCachedMeta(track.bvid, track.cid).catch(() => undefined);
+    cached = await prefillTrack(track);
     if (token !== loadToken) return;
   }
   const quality = settings?.audioQuality ?? "high";
@@ -445,6 +486,8 @@ audio.addEventListener("pause", () => {
 });
 audio.addEventListener("error", () => {
   if (usePlayerStore.getState().currentIndex < 0) return;
+  // 兜底下载在途：媒体元素此刻的报错不作为判据，等下载结果决定
+  if (recoveryToken !== null && recoveryToken === loadToken) return;
   const src = audio.currentSrc || audio.src;
   if (!retried && src.startsWith(OFFLINE_ORIGIN)) {
     // 元数据还在但缓存条目可能已被系统回收（Safari 按存储压力清 Cache Storage）：换在线地址重试
@@ -456,6 +499,11 @@ audio.addEventListener("error", () => {
   if (!retried) {
     retried = true;
     void loadCurrent();
+    return;
+  }
+  // 在线流重试后仍报错：再赌一次不如整段下载兜底
+  if (!src.startsWith(OFFLINE_ORIGIN) && !prefillFallback) {
+    void startPrefillRecovery(loadToken);
     return;
   }
   failPlayback();

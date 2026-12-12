@@ -1,7 +1,10 @@
+import { timeoutSignal } from "./abort";
 import { db, type AudioCacheMeta } from "./db";
 
 export const AUDIO_CACHE_NAME = "audio-v1";
 export const CACHE_CAP_BYTES = 1024 * 1024 * 1024;
+// 自动缓存与兜底下载共用：卡死的转发连接若无超时会让 inflight 永挂，拖垮同曲所有重试
+const CACHE_FETCH_TIMEOUT_MS = 120_000;
 
 export function audioCacheKey(bvid: string, cid: string): string {
   return `https://offline.local/audio/${bvid}/${cid}`;
@@ -40,7 +43,7 @@ export async function cacheTrack(track: CacheableTrack, options: CacheTrackOptio
 async function runCache(track: CacheableTrack, key: string, options: CacheTrackOptions): Promise<AudioCacheMeta> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const url = `/api/bili/stream?bvid=${encodeURIComponent(track.bvid)}&cid=${encodeURIComponent(track.cid)}&q=high&full=1`;
-  const res = await fetchImpl(url, { signal: options.signal });
+  const res = await fetchImpl(url, { signal: options.signal ?? timeoutSignal(CACHE_FETCH_TIMEOUT_MS) });
   if (!res.ok || res.body === null) throw new Error(`cache fetch -> HTTP ${res.status}`);
   const totalHeader = res.headers.get("content-length");
   // 上游头不可信：非数字/Infinity/非正值一律视为未知，字节数以实际读到的为准，

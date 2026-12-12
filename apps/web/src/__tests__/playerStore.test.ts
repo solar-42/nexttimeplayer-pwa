@@ -166,24 +166,24 @@ describe("播放降级与 Media Session", () => {
     PLAYER_TIMINGS.watchdogMs = 15_000;
   });
 
-  it("retries once after the watchdog and then surfaces a fallback error", async () => {
+  it("falls back to a full download when the stream never produces data, and errors only if it fails", async () => {
     PLAYER_TIMINGS.watchdogMs = 20;
     await usePlayerStore.getState().playEvent(event);
-    await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2));
+    // 零字节首跳：不再赌转发流，直接整段下载兜底；下载拿不到缓存才报错
+    await vi.waitFor(() => expect(vi.mocked(cacheTrack)).toHaveBeenCalled());
     await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
   });
 
-  it("degrades to the fallback error when play() never settles (stalled stream)", async () => {
+  it("degrades to the fallback error when play() never settles and the download fails (stalled stream)", async () => {
     PLAYER_TIMINGS.watchdogMs = 100;
     // 覆盖 beforeEach 的 play mock：流卡住时 play() 的 promise 永不结算
     vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(() => new Promise<void>(() => {}));
     await usePlayerStore.getState().playEvent(event);
-    // play() 挂起期间看门狗仍须已武装：到点后对当前曲目再 audio.load() 一次
-    //（1 = beforeEach 的 stop()，2 = 初次装载，3 = 看门狗重试）
-    await vi.waitFor(() => expect(HTMLMediaElement.prototype.load).toHaveBeenCalledTimes(3));
-    await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2));
-    // 重试预算用尽后进入降级文案
+    // play() 挂起期间看门狗仍须已武装：到点后转整段下载兜底（此处下载无法产出缓存）
+    await vi.waitFor(() => expect(vi.mocked(cacheTrack)).toHaveBeenCalled());
     await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
+    // 兜底失败前不应再对空流调用 play()（1 = 初次装载）
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
   });
 
   it("does not restart healthy playback when a late watchdog fires", async () => {
@@ -241,6 +241,8 @@ describe("播放降级与 Media Session", () => {
     getPlayerAudio().dispatchEvent(new Event("error"));
     await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2));
     getPlayerAudio().dispatchEvent(new Event("error"));
+    // 二次报错转整段下载兜底；下载也拿不到缓存才降级
+    await vi.waitFor(() => expect(vi.mocked(cacheTrack)).toHaveBeenCalled());
     await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
     usePlayerStore.getState().retry();
     expect(usePlayerStore.getState().error).toBeNull();
@@ -294,6 +296,72 @@ describe("播放降级与 Media Session", () => {
       Object.defineProperty(navigator, "mediaSession", { configurable: true, value: undefined });
       (globalThis as { MediaMetadata?: unknown }).MediaMetadata = undefined;
     }
+  });
+});
+
+describe("在线流卡死整段下载兜底", () => {
+  afterEach(() => {
+    PLAYER_TIMINGS.watchdogMs = 15_000;
+  });
+
+  it("switches to the prefilled cache when the stream stalls with zero buffered data", async () => {
+    PLAYER_TIMINGS.watchdogMs = 20;
+    vi.mocked(getCachedMeta)
+      .mockResolvedValueOnce(undefined) // 初次装载
+      .mockResolvedValueOnce(cachedMeta("222")) // 整段下载完成后的校验
+      .mockResolvedValueOnce(cachedMeta("222")); // 切缓存后的装载
+    await usePlayerStore.getState().playEvent(event, 0);
+    await vi.waitFor(() =>
+      expect(getPlayerAudio().src).toContain("https://offline.local/audio/BV1Md4y1T7VW/222"),
+    );
+    expect(vi.mocked(cacheTrack)).toHaveBeenCalledWith(
+      expect.objectContaining({ bvid: "BV1Md4y1T7VW", cid: "222" }),
+      expect.objectContaining({ signal: expect.anything() }),
+    );
+    expect(usePlayerStore.getState().error).toBeNull();
+  });
+
+  it("recovers through the full download when a mid-stream stall survives the reload retry", async () => {
+    PLAYER_TIMINGS.watchdogMs = 20;
+    const audio = getPlayerAudio();
+    // 缓冲停在中段不再增长，且已消耗过一次 audio.load() 重试预算
+    Object.defineProperty(audio, "readyState", { configurable: true, get: () => HTMLMediaElement.HAVE_NOTHING });
+    Object.defineProperty(audio, "buffered", {
+      configurable: true,
+      get: () => ({ length: 1, start: () => 0, end: () => 1 }) as unknown as TimeRanges,
+    });
+    try {
+      vi.mocked(getCachedMeta)
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(cachedMeta("222"))
+        .mockResolvedValueOnce(cachedMeta("222"));
+      await usePlayerStore.getState().playEvent(event, 0);
+      await vi.waitFor(() =>
+        expect(getPlayerAudio().src).toContain("https://offline.local/audio/BV1Md4y1T7VW/222"),
+      );
+      expect(vi.mocked(cacheTrack)).toHaveBeenCalled();
+      expect(usePlayerStore.getState().error).toBeNull();
+    } finally {
+      Reflect.deleteProperty(audio, "buffered");
+      Reflect.deleteProperty(audio, "readyState");
+    }
+  });
+
+  it("switches to the full download after two media errors instead of failing", async () => {
+    vi.mocked(getCachedMeta)
+      .mockResolvedValueOnce(undefined) // 初次装载
+      .mockResolvedValueOnce(undefined) // 首次报错后的重载
+      .mockResolvedValueOnce(cachedMeta("222")) // 整段下载完成后的校验
+      .mockResolvedValueOnce(cachedMeta("222")); // 切缓存后的装载
+    await usePlayerStore.getState().playEvent(event, 0);
+    await vi.waitFor(() => expect(getPlayerAudio().src).toContain("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=222"));
+    getPlayerAudio().dispatchEvent(new Event("error"));
+    await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2));
+    getPlayerAudio().dispatchEvent(new Event("error"));
+    await vi.waitFor(() =>
+      expect(getPlayerAudio().src).toContain("https://offline.local/audio/BV1Md4y1T7VW/222"),
+    );
+    expect(usePlayerStore.getState().error).toBeNull();
   });
 });
 
