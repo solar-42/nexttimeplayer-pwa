@@ -57,7 +57,7 @@ describe("M7 design tokens", () => {
   });
 
   it("declares the dark palette twice with identical values", () => {
-    for (const value of ["#000000", "#1C1C1E", "#FF9F0A", "rgba(84, 84, 88, 0.65)"]) {
+    for (const value of ["#000000", "#1C1C1E", "#636366", "#FF9F0A", "rgba(84, 84, 88, 0.65)"]) {
       expect(css.split(value).length - 1).toBeGreaterThanOrEqual(2);
     }
   });

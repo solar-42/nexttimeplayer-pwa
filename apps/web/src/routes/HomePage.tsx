@@ -1,15 +1,18 @@
 import { useMemo, useState } from "react";
 import { EventRow } from "../components/EventRow";
 import { EmptyState } from "../components/EmptyState";
+import { InstallBanner } from "../components/InstallBanner";
 import { PageHeader } from "../components/PageHeader";
 import { EventListSkeleton } from "../components/Skeleton";
 import { InsetGroup } from "../components/ui/InsetGroup";
 import { SearchField } from "../components/ui/SearchField";
+import { useIsDesktop } from "../app/useIsDesktop";
 import { getSearchIndex, useCatalogStore } from "../lib/catalogStore";
 import { useOnline } from "../lib/network";
 import { searchEvents } from "../lib/search";
 
 export function HomePage() {
+  const desktop = useIsDesktop();
   const events = useCatalogStore((s) => s.events);
   const ready = useCatalogStore((s) => s.ready);
   const sync = useCatalogStore((s) => s.sync);
@@ -26,13 +29,14 @@ export function HomePage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="NextTimePlayer"
+        title={desktop ? "首页" : "NextTimePlayer"}
         actions={
           <div className="w-full lg:w-[300px]">
             <SearchField value={query} onChange={setQuery} />
           </div>
         }
       />
+      <InstallBanner />
       {sync.error && events.length > 0 ? (
         <p className="px-1 text-footnote text-danger">资料库同步失败：{sync.error}（当前显示本地缓存内容）</p>
       ) : null}

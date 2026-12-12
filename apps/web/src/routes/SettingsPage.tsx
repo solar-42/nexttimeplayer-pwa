@@ -170,7 +170,7 @@ export function SettingsPage() {
                 onClick={() => changeTheme(option.value)}
                 className={`min-h-11 flex-1 whitespace-nowrap rounded-lg px-3 text-subhead ${
                   theme === option.value
-                    ? "bg-accent-fill font-semibold text-on-accent"
+                    ? "bg-raise font-semibold text-ink shadow-sm"
                     : "text-ink"
                 }`}
               >
@@ -193,7 +193,7 @@ export function SettingsPage() {
             {formatTime(sync.lastSyncedAt)}
           </p>
           {sync.error ? <p className="text-danger">最近错误：{sync.error}</p> : null}
-          <Button variant="filled" onClick={() => void checkUpdates(true)} disabled={sync.running}>
+          <Button variant="tinted" onClick={() => void checkUpdates(true)} disabled={sync.running}>
             {sync.running ? "检查中…" : "检查更新"}
           </Button>
         </div>
@@ -212,7 +212,7 @@ export function SettingsPage() {
             className="min-h-11 w-full rounded-[10px] bg-fill px-3 py-2 text-body text-ink placeholder:text-ink-2"
           />
           <div className="flex gap-2">
-            <Button variant="filled" onClick={() => void saveCookie()}>
+            <Button variant="tinted" onClick={() => void saveCookie()}>
               保存 Cookie
             </Button>
             {savedCookie !== null ? (

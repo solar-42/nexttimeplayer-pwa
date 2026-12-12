@@ -130,7 +130,6 @@ export function PlayerPage() {
               </p>
             ) : null}
           </section>
-          <LyricsPanel track={track} />
           {error !== null ? (
             <section className="space-y-2 rounded-xl bg-surface p-3 text-center text-subhead">
               <p className="text-danger">{error}</p>
@@ -180,6 +179,7 @@ export function PlayerPage() {
             在 B站 看原视频
             <ArrowUpRight size={15} />
           </a>
+          <LyricsPanel track={track} />
           <InsetGroupQueue
             queue={queue}
             currentIndex={currentIndex}

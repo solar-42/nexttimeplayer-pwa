@@ -322,7 +322,7 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
           <input id="contrib-evidence" className={INPUT_CLASS} value={evidenceUrl} disabled={!online} placeholder="https://…" onChange={(e) => setEvidenceUrl(e.target.value)} />
         </Field>
       ) : null}
-      <Button variant="filled" disabled={!online || busy} onClick={() => void handlePreview()}>
+      <Button variant="tinted" disabled={!online || busy} onClick={() => void handlePreview()}>
         预览变更
       </Button>
       {error ? (

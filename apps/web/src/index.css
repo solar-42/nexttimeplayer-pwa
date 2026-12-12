@@ -4,6 +4,7 @@
   --color-bg: var(--ntp-bg);
   --color-surface: var(--ntp-surface);
   --color-fill: var(--ntp-fill);
+  --color-raise: var(--ntp-raise);
   --color-ink: var(--ntp-ink);
   --color-ink-2: var(--ntp-ink-2);
   --color-ink-3: var(--ntp-ink-3);
@@ -45,6 +46,8 @@
   --ntp-bg: #F2F2F7;
   --ntp-surface: #FFFFFF;
   --ntp-fill: rgba(118, 118, 128, 0.12);
+  /* 抬升元素（分段控件选中胶囊）：浅色下与 surface 同白，深色下需亮于 fill 轨道 */
+  --ntp-raise: #FFFFFF;
   --ntp-ink: #000000;
   --ntp-ink-2: rgba(60, 60, 67, 0.6);
   --ntp-ink-3: rgba(60, 60, 67, 0.3);
@@ -66,6 +69,7 @@
     --ntp-bg: #000000;
     --ntp-surface: #1C1C1E;
     --ntp-fill: rgba(118, 118, 128, 0.24);
+    --ntp-raise: #636366;
     --ntp-ink: #FFFFFF;
     --ntp-ink-2: rgba(235, 235, 245, 0.6);
     --ntp-ink-3: rgba(235, 235, 245, 0.3);
@@ -86,6 +90,7 @@
   --ntp-bg: #000000;
   --ntp-surface: #1C1C1E;
   --ntp-fill: rgba(118, 118, 128, 0.24);
+  --ntp-raise: #636366;
   --ntp-ink: #FFFFFF;
   --ntp-ink-2: rgba(235, 235, 245, 0.6);
   --ntp-ink-3: rgba(235, 235, 245, 0.3);

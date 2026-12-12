@@ -263,6 +263,26 @@ describe("EventDetailPage 播放入口", () => {
     expect((await screen.findAllByText("长春站巡演全场")).length).toBeGreaterThan(0);
   });
 
+  it("dedupes repeated region/city values in the location line", async () => {
+    await db.records.put({
+      ...catalogRecord,
+      id: "44444444-4444-4444-8444-444444444444",
+      data: {
+        ...catalogRecord.data,
+        location: {
+          mode: "physical",
+          region: "上海",
+          city: "上海",
+          venue: "梅赛德斯-奔驰文化中心",
+          address: null,
+        },
+      },
+    });
+    renderAt("/events/44444444-4444-4444-8444-444444444444");
+    expect(await screen.findByText("上海 · 梅赛德斯-奔驰文化中心")).toBeInTheDocument();
+    expect(screen.queryByText("上海 · 上海 · 梅赛德斯-奔驰文化中心")).toBeNull();
+  });
+
   it("hides the button when the event has no bilibili links", async () => {
     await db.records.put({
       ...catalogRecord,

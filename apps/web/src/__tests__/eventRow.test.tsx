@@ -38,4 +38,17 @@ describe("EventRow", () => {
     expect(screen.getByText("长春站巡演").className).toContain("text-headline");
     expect(container.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   });
+
+  it("shows a decorative gradient artwork thumbnail matching the cover colors", () => {
+    render(
+      <MemoryRouter>
+        <EventRow event={event} />
+      </MemoryRouter>,
+    );
+    const artwork = screen.getByTestId("event-artwork");
+    expect(artwork).toHaveAttribute("aria-hidden", "true");
+    expect(artwork.className).toContain("h-11");
+    expect(artwork.className).toContain("w-11");
+    expect(artwork.style.background).toContain("linear-gradient");
+  });
 });

@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { useLocation } from "react-router";
 import { DesktopSidebar } from "../components/DesktopSidebar";
-import { InstallBanner } from "../components/InstallBanner";
 import { MiniPlayer } from "../components/MiniPlayer";
 import { MobileTabBar } from "../components/MobileTabBar";
 import { OfflineBanner } from "../components/OfflineBanner";
@@ -35,7 +34,6 @@ export function AppChrome({ children }: { children: ReactNode }) {
         {desktop ? <div id="page-header-slot" /> : null}
         <div className="space-y-2 pt-2">
           <OfflineBanner />
-          <InstallBanner />
           <UpdateBanner />
         </div>
         <main

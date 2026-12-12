@@ -53,7 +53,7 @@ export function FilterBar({
           </option>
         ))}
       </SelectField>
-      <div className="ml-auto flex min-h-11 items-center gap-2">
+      <div className="ml-auto flex min-h-11 items-center gap-2 max-lg:w-full max-lg:justify-between max-lg:border-t max-lg:border-line max-lg:pt-1">
         <span className="text-subhead text-ink">仅有 B站 视频</span>
         <Switch
           checked={filters.hasBilibili}

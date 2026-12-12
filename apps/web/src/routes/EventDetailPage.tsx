@@ -45,9 +45,13 @@ export function EventDetailPage() {
           {formatEventDate(data.time.date)} · {performanceTypeLabel(data.performanceType)} · {data.originalType}
         </p>
         <p className="text-footnote text-ink-2">
-          {[data.location.region, data.location.city, data.location.venue, data.location.address]
-            .filter(Boolean)
-            .join(" · ") || "地点未知"}
+          {[
+            ...new Set(
+              [data.location.region, data.location.city, data.location.venue, data.location.address].filter(
+                (value): value is string => Boolean(value),
+              ),
+            ),
+          ].join(" · ") || "地点未知"}
         </p>
       </header>
       <InsetGroup title="歌单">
