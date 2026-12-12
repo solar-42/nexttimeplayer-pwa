@@ -158,7 +158,7 @@ export function LyricsPanel({ track }: { track: Track }) {
   const setlistTitles =
     event?.data.setlist.flatMap((entry) => entry.parts.map((part) => part.title)).filter((t) => t !== "") ?? [];
   return (
-    <section aria-label="歌词降级" className="space-y-3 rounded-xl bg-surface p-4 text-center">
+    <section aria-label="歌词降级" className="space-y-3 rounded-card bg-surface p-4 text-center">
       <p className="text-xs text-ink-2">
         {result.reason === "maybe-login"
           ? "未获取到字幕，可能需要重新登录 B站 或该视频无字幕"

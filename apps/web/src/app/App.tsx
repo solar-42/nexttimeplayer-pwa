@@ -4,7 +4,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { AppChrome } from "./AppChrome";
 import { useCatalogStore } from "../lib/catalogStore";
 import { restoreQueueFromSession } from "../lib/playerStore";
-import { applyTheme, loadThemePreference } from "../lib/theme";
+import { applyAccent, applyTheme, loadAccentPreference, loadThemePreference } from "../lib/theme";
 import { ContributionsPage } from "../routes/ContributionsPage";
 import { EventDetailPage } from "../routes/EventDetailPage";
 import { EventsPage } from "../routes/EventsPage";
@@ -23,6 +23,11 @@ export function AppRoutes() {
     void loadThemePreference()
       .then((pref) => {
         if (!cancelled) applyTheme(pref);
+      })
+      .catch(() => undefined);
+    void loadAccentPreference()
+      .then((accent) => {
+        if (!cancelled) applyAccent(accent);
       })
       .catch(() => undefined);
     return () => {

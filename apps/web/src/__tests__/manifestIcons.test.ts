@@ -31,8 +31,8 @@ describe("PWA 图标与安装配置", () => {
     expect(viteConfig).toContain("/icons/maskable-512.png");
     expect(viteConfig).toContain('purpose: "maskable"');
     expect(viteConfig).toContain("/icons/nexttime-icon.svg");
-    expect(viteConfig).toContain('background_color: "#F2F2F7"');
-    expect(viteConfig).toContain('theme_color: "#F2F2F7"');
+    expect(viteConfig).toContain('background_color: "#FAF7F2"');
+    expect(viteConfig).toContain('theme_color: "#FAF7F2"');
     const html = readFileSync(repoFile("../../index.html"), "utf8");
     expect(html).toContain('rel="apple-touch-icon"');
     expect(html).toContain('name="mobile-web-app-capable"');

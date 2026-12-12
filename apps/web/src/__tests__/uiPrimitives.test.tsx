@@ -68,8 +68,9 @@ describe("InsetGroup / ListRow", () => {
     expect(screen.getByRole("heading", { name: "最近演出" }).className).toContain("text-footnote");
     expect(screen.getByText("第一行").className).toContain("truncate");
     expect(screen.getByText("副标题").className).toContain("text-footnote");
-    const group = screen.getByRole("heading", { name: "最近演出" }).parentElement?.querySelector("div");
+    const group = screen.getByRole("heading", { name: "最近演出" }).closest("section")?.querySelector(".overflow-hidden");
     expect(group?.className).toContain("[&>*+*]:hairline-t");
+    expect(group?.className).toContain("rounded-card");
   });
 });
 

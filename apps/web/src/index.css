@@ -12,11 +12,16 @@
   --color-accent: var(--ntp-accent);
   --color-accent-text: var(--ntp-accent-text);
   --color-accent-fill: var(--ntp-accent-fill);
+  --color-accent-wash: var(--ntp-accent-wash);
+  --color-accent-border: var(--ntp-accent-border);
   --color-on-accent: var(--ntp-on-accent);
   --color-danger: var(--ntp-danger);
   --color-success: var(--ntp-success);
   --color-info: var(--ntp-info);
   --color-bar: var(--ntp-bar);
+
+  --radius-card: 1.25rem;
+  --radius-control: 0.75rem;
 
   --text-large-title: 2rem;
   --text-large-title--line-height: 2.5625rem;
@@ -43,66 +48,84 @@
 
 :root {
   color-scheme: light;
-  --ntp-bg: #F2F2F7;
-  --ntp-surface: #FFFFFF;
-  --ntp-fill: rgba(118, 118, 128, 0.12);
-  /* 抬升元素（分段控件选中胶囊）：浅色下与 surface 同白，深色下需亮于 fill 轨道 */
-  --ntp-raise: #FFFFFF;
-  --ntp-ink: #000000;
-  --ntp-ink-2: rgba(60, 60, 67, 0.6);
-  --ntp-ink-3: rgba(60, 60, 67, 0.3);
-  --ntp-line: rgba(60, 60, 67, 0.29);
-  --ntp-accent: #FF9500;
-  --ntp-accent-text: #A35400;
-  --ntp-accent-fill: #A35400;
-  --ntp-on-accent: #FFFFFF;
-  --ntp-danger: #FF3B30;
-  --ntp-success: #34C759;
-  --ntp-info: #007AFF;
-  --ntp-bar: rgba(242, 242, 247, 0.72);
+  --ntp-bg: light-dark(#FAF7F2, #17130E);
+  --ntp-surface: light-dark(#FFFEFA, #211C15);
+  --ntp-fill: light-dark(#F2EEE7, #2D2720);
+  /* 抬升元素（分段控件选中胶囊、浮层）：深色下需亮于 fill 轨道 */
+  --ntp-raise: light-dark(#FFFFFF, #3A332A);
+  --ntp-ink: light-dark(#232019, #F3EDE3);
+  --ntp-ink-2: light-dark(#6E675C, #ABA192);
+  --ntp-ink-3: light-dark(#A69E90, #6F675A);
+  --ntp-line: light-dark(#E8E2D7, #3B342A);
+  --ntp-danger: light-dark(#C0392B, #E4675A);
+  --ntp-success: light-dark(#2F7A4E, #6FBF8E);
+  --ntp-info: light-dark(#3E6685, #7FA0BC);
+  --ntp-bar: light-dark(rgba(250, 247, 242, 0.82), rgba(23, 19, 14, 0.8));
+
+  /* 默认主题色：苔绿 */
+  --ntp-accent: light-dark(#3F6B52, #9CC3A3);
+  --ntp-accent-text: light-dark(#35604A, #B6D4BB);
+  --ntp-accent-fill: light-dark(#3F6B52, #9CC3A3);
+  --ntp-accent-wash: light-dark(#E7EFE5, #253229);
+  --ntp-accent-border: light-dark(#BFD3C1, #46604E);
+  --ntp-on-accent: light-dark(#FFFFFF, #12241A);
 }
 
-/* 深色 tokens 在「系统深色」与「强制深色」两种条件下生效，故需要两块相同声明 */
+:root[data-accent="salt"] {
+  --ntp-accent: light-dark(#3E6685, #9DBDD8);
+  --ntp-accent-text: light-dark(#35566F, #B7CFE3);
+  --ntp-accent-fill: light-dark(#3E6685, #9DBDD8);
+  --ntp-accent-wash: light-dark(#E4ECF3, #1F2C36);
+  --ntp-accent-border: light-dark(#B8CBDD, #3E586D);
+  --ntp-on-accent: light-dark(#FFFFFF, #0F1E29);
+}
+
+:root[data-accent="rose"] {
+  --ntp-accent: light-dark(#8C4A5E, #D8A2B2);
+  --ntp-accent-text: light-dark(#7A4051, #E4BCC8);
+  --ntp-accent-fill: light-dark(#8C4A5E, #D8A2B2);
+  --ntp-accent-wash: light-dark(#F3E5E9, #33232A);
+  --ntp-accent-border: light-dark(#DDBEC8, #5E3C48);
+  --ntp-on-accent: light-dark(#FFFFFF, #260F16);
+}
+
+:root[data-accent="apricot"] {
+  --ntp-accent: light-dark(#9A6226, #DDB381);
+  --ntp-accent-text: light-dark(#855423, #E7C9A2);
+  --ntp-accent-fill: light-dark(#9A6226, #DDB381);
+  --ntp-accent-wash: light-dark(#F5EADC, #32281B);
+  --ntp-accent-border: light-dark(#DEC7A2, #644A2E);
+  --ntp-on-accent: light-dark(#FFFFFF, #251507);
+}
+
+/* 焦糖橙：取自应用图标的橙色渐变（#FFB84D → #FF8A00），压暗后保证白字对比度 */
+:root[data-accent="caramel"] {
+  --ntp-accent: light-dark(#B35D08, #F0B268);
+  --ntp-accent-text: light-dark(#964E06, #F5C88F);
+  --ntp-accent-fill: light-dark(#B35D08, #F0B268);
+  --ntp-accent-wash: light-dark(#F8E7CF, #362617);
+  --ntp-accent-border: light-dark(#E7C79C, #6A512E);
+  --ntp-on-accent: light-dark(#FFFFFF, #2B1704);
+}
+
+:root[data-accent="wisteria"] {
+  --ntp-accent: light-dark(#6E5A8E, #BBA7DB);
+  --ntp-accent-text: light-dark(#5E4B7C, #D2C4EA);
+  --ntp-accent-fill: light-dark(#6E5A8E, #BBA7DB);
+  --ntp-accent-wash: light-dark(#EDE7F5, #2B2437);
+  --ntp-accent-border: light-dark(#CDBEE2, #524464);
+  --ntp-on-accent: light-dark(#FFFFFF, #1E1530);
+}
+
+/* 深色由 color-scheme 驱动 light-dark()；系统深色与强制深色都要把 color-scheme 切到 dark */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --ntp-bg: #000000;
-    --ntp-surface: #1C1C1E;
-    --ntp-fill: rgba(118, 118, 128, 0.24);
-    --ntp-raise: #636366;
-    --ntp-ink: #FFFFFF;
-    --ntp-ink-2: rgba(235, 235, 245, 0.6);
-    --ntp-ink-3: rgba(235, 235, 245, 0.3);
-    --ntp-line: rgba(84, 84, 88, 0.65);
-    --ntp-accent: #FF9F0A;
-    --ntp-accent-text: #FF9F0A;
-    --ntp-accent-fill: #FF9F0A;
-    --ntp-on-accent: #1C1917;
-    --ntp-danger: #FF453A;
-    --ntp-success: #30D158;
-    --ntp-info: #0A84FF;
-    --ntp-bar: rgba(0, 0, 0, 0.72);
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ntp-bg: #000000;
-  --ntp-surface: #1C1C1E;
-  --ntp-fill: rgba(118, 118, 128, 0.24);
-  --ntp-raise: #636366;
-  --ntp-ink: #FFFFFF;
-  --ntp-ink-2: rgba(235, 235, 245, 0.6);
-  --ntp-ink-3: rgba(235, 235, 245, 0.3);
-  --ntp-line: rgba(84, 84, 88, 0.65);
-  --ntp-accent: #FF9F0A;
-  --ntp-accent-text: #FF9F0A;
-  --ntp-accent-fill: #FF9F0A;
-  --ntp-on-accent: #1C1917;
-  --ntp-danger: #FF453A;
-  --ntp-success: #30D158;
-  --ntp-info: #0A84FF;
-  --ntp-bar: rgba(0, 0, 0, 0.72);
 }
 
 body {
@@ -117,6 +140,10 @@ body {
 :focus-visible {
   outline: 2px solid var(--ntp-accent-text);
   outline-offset: 2px;
+}
+
+@utility font-display {
+  font-family: "Songti SC", "Noto Serif SC", "STSong", "SimSun", serif;
 }
 
 @utility hairline-t {

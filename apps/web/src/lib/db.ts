@@ -11,9 +11,12 @@ export interface SyncMeta {
   lastError: string | null;
 }
 
+export type AccentId = "sage" | "salt" | "rose" | "apricot" | "caramel" | "wisteria";
+
 export interface SettingRow {
   id: 1;
   theme: "system" | "light" | "dark";
+  accent: AccentId;
   biliCookie: string | null;
   audioQuality: "high" | "low";
   autoCacheOnWifi: boolean;
@@ -66,6 +69,7 @@ export const DEFAULT_SYNC_META: SyncMeta = {
 export const DEFAULT_SETTINGS: SettingRow = {
   id: 1,
   theme: "system",
+  accent: "sage",
   biliCookie: null,
   audioQuality: "high",
   autoCacheOnWifi: true,
@@ -73,7 +77,9 @@ export const DEFAULT_SETTINGS: SettingRow = {
 };
 
 export async function getSettings(): Promise<SettingRow> {
-  return (await db.settings.get(1)) ?? DEFAULT_SETTINGS;
+  // 旧版本写入的设置行没有 accent 字段，统一用默认值兜底
+  const row = await db.settings.get(1);
+  return row ? { ...DEFAULT_SETTINGS, ...row } : DEFAULT_SETTINGS;
 }
 
 export class NtpDB extends Dexie {

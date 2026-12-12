@@ -1,13 +1,13 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 const BASE =
-  "inline-flex items-center justify-center gap-1.5 rounded-[10px] font-semibold transition-transform duration-100 ease-out active:scale-[0.97] disabled:opacity-50 disabled:active:scale-100";
+  "inline-flex items-center justify-center gap-1.5 rounded-control font-semibold transition-transform duration-100 ease-out active:scale-[0.97] disabled:opacity-50 disabled:active:scale-100";
 
 const VARIANTS = {
   filled: "bg-accent-fill text-on-accent",
-  tinted: "bg-accent/[0.12] text-accent-text",
+  tinted: "bg-accent-wash text-accent-text",
   plain: "text-accent-text",
-  destructive: "bg-danger text-black",
+  destructive: "bg-danger text-white",
 } as const;
 
 const SIZES = {

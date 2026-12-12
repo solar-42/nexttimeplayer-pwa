@@ -37,7 +37,7 @@ interface PreviewState {
   link: { label: string; url: string } | null;
 }
 
-const INPUT_CLASS = "min-h-11 w-full rounded-[10px] bg-fill px-3 py-2 text-body text-ink placeholder:text-ink-2";
+const INPUT_CLASS = "min-h-11 w-full rounded-control bg-fill px-3 py-2 text-body text-ink placeholder:text-ink-2";
 const UPSTREAM_REPO = "https://github.com/solar-42/fddm";
 
 function editRecordUrl(eventId: string): string {
@@ -275,7 +275,7 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
   );
 
   return (
-    <section className="space-y-3 rounded-xl bg-surface p-4">
+    <section className="space-y-3 rounded-card bg-surface p-4">
       <h2 className="text-headline text-ink">贡献资料</h2>
       <p className="text-xs text-ink-2">发现资料有误或缺少现场视频？在这里提交修正，审核合并后将同步上线。</p>
       {!online ? <p className="text-sm text-danger">需要联网完成贡献</p> : null}

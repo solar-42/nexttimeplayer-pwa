@@ -7,26 +7,43 @@ import { describe, expect, it } from "vitest";
 const indexCssPath = "../index.css";
 const css = readFileSync(fileURLToPath(new URL(indexCssPath, import.meta.url)), "utf8");
 
-describe("M7 design tokens", () => {
-  it("defines Apple system semantic colors for light and dark", () => {
-    for (const value of [
-      "#F2F2F7",
-      "#000000",
-      "#FFFFFF",
-      "#1C1C1E",
-      "rgba(118, 118, 128, 0.12)",
-      "rgba(118, 118, 128, 0.24)",
-      "#FF9500",
-      "#FF9F0A",
-      "#A35400",
-      "#FF3B30",
-      "#FF453A",
-      "#34C759",
-      "#30D158",
-      "#007AFF",
-      "#0A84FF",
+describe("暖纸 design tokens", () => {
+  it("defines warm-paper semantic colors through light-dark()", () => {
+    for (const [light, dark] of [
+      ["#FAF7F2", "#17130E"],
+      ["#FFFEFA", "#211C15"],
+      ["#F2EEE7", "#2D2720"],
+      ["#FFFFFF", "#3A332A"],
+      ["#232019", "#F3EDE3"],
+      ["#6E675C", "#ABA192"],
+      ["#A69E90", "#6F675A"],
+      ["#E8E2D7", "#3B342A"],
+      ["#C0392B", "#E4675A"],
+      ["#2F7A4E", "#6FBF8E"],
+      ["#3E6685", "#7FA0BC"],
     ]) {
-      expect(css).toContain(value);
+      expect(css).toContain(`light-dark(${light}, ${dark})`);
+    }
+    for (const name of [
+      "bg",
+      "surface",
+      "fill",
+      "raise",
+      "ink",
+      "ink-2",
+      "ink-3",
+      "line",
+      "accent",
+      "accent-text",
+      "accent-fill",
+      "accent-wash",
+      "accent-border",
+      "on-accent",
+      "danger",
+      "success",
+      "info",
+    ]) {
+      expect(css).toContain(`--color-${name}:`);
     }
     // 拼接书写使全局清扫 grep 归零，同时保留「CSS 不得再定义该衬线工具类」的守卫
     expect(css).not.toContain(`font-serif${"-cn"}`);
@@ -56,9 +73,37 @@ describe("M7 design tokens", () => {
     expect(css).toContain("outline: 2px solid var(--ntp-accent-text)");
   });
 
-  it("declares the dark palette twice with identical values", () => {
-    for (const value of ["#000000", "#1C1C1E", "#636366", "#FF9F0A", "rgba(84, 84, 88, 0.65)"]) {
-      expect(css.split(value).length - 1).toBeGreaterThanOrEqual(2);
+  it("ships the six accent palettes, card/control radii and the serif display utility", () => {
+    expect(css).toContain(":root[data-accent=\"salt\"]");
+    expect(css).toContain(":root[data-accent=\"rose\"]");
+    expect(css).toContain(":root[data-accent=\"apricot\"]");
+    expect(css).toContain(":root[data-accent=\"caramel\"]");
+    expect(css).toContain(":root[data-accent=\"wisteria\"]");
+    for (const value of [
+      "#3F6B52",
+      "#9CC3A3",
+      "#E7EFE5",
+      "#3E6685",
+      "#9DBDD8",
+      "#E4ECF3",
+      "#8C4A5E",
+      "#D8A2B2",
+      "#F3E5E9",
+      "#9A6226",
+      "#DDB381",
+      "#F5EADC",
+      "#B35D08",
+      "#F0B268",
+      "#F8E7CF",
+      "#6E5A8E",
+      "#BBA7DB",
+      "#EDE7F5",
+    ]) {
+      expect(css).toContain(value);
     }
+    expect(css).toContain("--radius-card: 1.25rem");
+    expect(css).toContain("--radius-control: 0.75rem");
+    expect(css).toContain("@utility font-display");
+    expect(css).toContain("Songti SC");
   });
 });

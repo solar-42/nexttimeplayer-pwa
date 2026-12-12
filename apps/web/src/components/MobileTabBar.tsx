@@ -14,22 +14,22 @@ export function MobileTabBar() {
     <nav
       aria-label="主导航"
       data-testid="mobile-tab-bar"
-      className="fixed inset-x-0 bottom-0 z-40 material-bar hairline-t"
-      style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      className="fixed inset-x-2 z-40 rounded-[18px] bg-surface shadow-[0_8px_28px_rgba(0,0,0,0.12)]"
+      style={{ bottom: "calc(env(safe-area-inset-bottom) + 8px)" }}
     >
-      <ul className="flex h-[49px]">
+      <ul className="flex px-1.5 py-1.5">
         {ITEMS.map(({ to, label, icon: Icon }) => (
           <li key={to} className="flex-1">
             <NavLink
               to={to}
               end={to === "/"}
               className={({ isActive }) =>
-                `flex h-full flex-col items-center justify-center gap-0.5 text-caption2 ${
-                  isActive ? "text-accent-text" : "text-ink-2"
+                `flex h-[54px] flex-col items-center justify-center gap-0.5 rounded-[14px] text-caption2 ${
+                  isActive ? "bg-accent-wash font-semibold text-accent-text" : "text-ink-2"
                 }`
               }
             >
-              <Icon size={24} />
+              <Icon size={20} />
               <span>{label}</span>
             </NavLink>
           </li>

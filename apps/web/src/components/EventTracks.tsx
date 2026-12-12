@@ -140,7 +140,8 @@ export function EventTracks({ event }: { event: EventRecord }) {
 
   if (biliLinks.length === 0) return null;
   return (
-    <section>
+    <section id="event-tracks" tabIndex={-1} className="scroll-mt-[calc(env(safe-area-inset-top)+56px)] lg:scroll-mt-4">
+
       <div className="mb-2 flex items-center justify-between gap-3">
         <h2 className="text-headline text-ink">曲目与缓存</h2>
         {tracks !== null && tracks.length > 0 ? (
@@ -158,7 +159,7 @@ export function EventTracks({ event }: { event: EventRecord }) {
             // 解析失败且无缓存时错误提示已在上方，不再重复「没有可缓存的曲目」
             resolveError === null ? <p className="text-sm text-ink-2">没有可缓存的曲目</p> : null
           ) : (
-            <ul className="[&>li+li]:hairline-t rounded-xl bg-surface">
+            <ul className="[&>li+li]:hairline-t rounded-card bg-surface">
               {tracks.map((track, index) => {
                 const key = audioCacheKey(track.bvid, track.cid);
                 const row = status[key] ?? { kind: "absent" as const };
@@ -176,7 +177,9 @@ export function EventTracks({ event }: { event: EventRecord }) {
                         className="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left"
                       >
                         <span className="min-w-0 flex-1 truncate">{track.title}</span>
-                        <span className="shrink-0 text-xs text-ink-2">已缓存</span>
+                        <span className="shrink-0 rounded-full bg-accent-wash px-2 py-0.5 text-caption font-medium text-accent-text">
+                          已缓存
+                        </span>
                       </button>
                     ) : (
                       <div className="flex min-h-11 min-w-0 flex-1 items-center gap-3">
@@ -193,17 +196,23 @@ export function EventTracks({ event }: { event: EventRecord }) {
                       </div>
                     )}
                     {row.kind === "cached" ? (
-                      <Button variant="plain" className="min-h-11 px-2 text-caption text-ink-2" onClick={() => void removeOne(track)}>
-                        删除
+                      <Button
+                        variant="plain"
+                        aria-label={`删除 ${track.title}`}
+                        className="min-h-11 min-w-11 px-2 text-lg"
+                        onClick={() => void removeOne(track)}
+                      >
+                        <span aria-hidden="true">🗑️</span>
                       </Button>
                     ) : (
                       <Button
                         variant="plain"
-                        className="min-h-11 px-2 text-caption"
+                        aria-label={`缓存 ${track.title}`}
+                        className="min-h-11 min-w-11 px-2 text-lg"
                         onClick={() => void cacheOne(track)}
                         disabled={row.kind === "caching" || !online}
                       >
-                        缓存
+                        <span aria-hidden="true">⬇️</span>
                       </Button>
                     )}
                   </li>

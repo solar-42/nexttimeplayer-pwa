@@ -97,7 +97,7 @@ describe("EventTracks", () => {
   it("caches a single track and marks it cached", async () => {
     const user = userEvent.setup();
     renderTracks();
-    const buttons = await screen.findAllByRole("button", { name: "缓存" });
+    const buttons = await screen.findAllByRole("button", { name: /^缓存 / });
     await user.click(buttons[0]!);
     await waitFor(() =>
       expect(vi.mocked(cacheTrack)).toHaveBeenCalledWith(
@@ -172,7 +172,7 @@ describe("EventTracks", () => {
     // 已缓存曲目仍可见、可删除（离线回退列表完全来自本地缓存）
     expect(await screen.findByText("云烟成雨")).toBeInTheDocument();
     expect(await screen.findByText("已缓存")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "删除" }));
+    await user.click(screen.getByRole("button", { name: /^删除 / }));
     await waitFor(() => expect(vi.mocked(deleteTrack)).toHaveBeenCalledWith(key));
     await waitFor(() => expect(screen.queryByText("云烟成雨")).not.toBeInTheDocument());
   });

@@ -103,7 +103,7 @@ describe("AppChrome 响应式外壳", () => {
     const main = await screen.findByRole("main");
     expect(main).toHaveAttribute("id", "main-content");
     expect(main.className).not.toContain("56px");
-    expect(main.className).toContain("49px");
+    expect(main.className).toContain("74px");
   });
 
   it("hides the tab bar and mini player on the full player route", async () => {

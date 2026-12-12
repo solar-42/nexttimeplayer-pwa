@@ -27,12 +27,12 @@ export function MiniPlayer() {
     <div
       data-testid="mini-player"
       className={`fixed right-0 z-30 material-bar hairline-t rise-in ${desktop ? "bottom-0 left-60" : "left-0"}`}
-      style={desktop ? undefined : { bottom: "calc(49px + env(safe-area-inset-bottom))" }}
+      style={desktop ? undefined : { bottom: "calc(74px + env(safe-area-inset-bottom))" }}
     >
       <div aria-hidden="true" className="absolute inset-x-0 top-0 h-0.5 bg-line">
         <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
       </div>
-      <div className={`mx-auto flex h-14 items-center gap-3 px-4 ${desktop ? "max-w-[840px] px-6" : ""}`}>
+      <div className={`mx-auto flex h-14 items-center gap-3 px-4 ${desktop ? "max-w-[960px] px-6" : ""}`}>
         <div
           aria-hidden="true"
           className="h-10 w-10 shrink-0 overflow-hidden rounded-lg"

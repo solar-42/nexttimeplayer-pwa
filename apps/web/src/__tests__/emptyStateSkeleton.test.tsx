@@ -16,6 +16,6 @@ describe("M7 empty and skeleton states", () => {
   it("keeps the loading status and row-shaped placeholders", () => {
     const { container } = render(<EventListSkeleton rows={2} />);
     expect(screen.getByRole("status")).toHaveTextContent("正在加载资料库…");
-    expect(container.querySelectorAll(".rounded-xl.bg-surface").length).toBeGreaterThan(0);
+    expect(container.querySelectorAll(".rounded-card.bg-surface").length).toBeGreaterThan(0);
   });
 });

@@ -1,13 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db, DEFAULT_SETTINGS } from "../lib/db";
 import {
+  applyAccent,
   applyTheme,
   bootstrapTheme,
   getCurrentPreference,
   handleSystemThemeChange,
+  loadAccentPreference,
   loadThemePreference,
+  readCachedAccent,
   readCachedTheme,
   resolveTheme,
+  saveAccentPreference,
   saveThemePreference,
   watchSystemTheme,
 } from "../lib/theme";
@@ -60,9 +64,10 @@ beforeEach(async () => {
   vi.unstubAllGlobals();
   localStorage.clear();
   document.documentElement.removeAttribute("data-theme");
+  document.documentElement.removeAttribute("data-accent");
   document.head.innerHTML =
-    '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F2F2F7">' +
-    '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">';
+    '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#FAF7F2">' +
+    '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17130E">';
   await db.settings.clear();
 });
 
@@ -83,14 +88,14 @@ describe("applyTheme", () => {
     stubMatchMedia(false);
     applyTheme("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(themeColorContents()).toEqual(["#000000", "#000000"]);
+    expect(themeColorContents()).toEqual(["#17130E", "#17130E"]);
   });
 
   it("强制浅色在深色系统下仍解析为浅色", () => {
     stubMatchMedia(true);
     applyTheme("light");
     expect(document.documentElement.dataset.theme).toBe("light");
-    expect(themeColorContents()).toEqual(["#F2F2F7", "#F2F2F7"]);
+    expect(themeColorContents()).toEqual(["#FAF7F2", "#FAF7F2"]);
   });
 
   it("跟随系统时移除 data-theme", () => {
@@ -131,7 +136,45 @@ describe("bootstrapTheme", () => {
     localStorage.setItem("ntp.theme", "dark");
     bootstrapTheme();
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(themeColorContents()).toEqual(["#000000", "#000000"]);
+    expect(themeColorContents()).toEqual(["#17130E", "#17130E"]);
+  });
+
+  it("同时应用缓存的主题色，缺省回落到苔绿", () => {
+    localStorage.setItem("ntp.accent", "rose");
+    bootstrapTheme();
+    expect(document.documentElement.dataset.accent).toBe("rose");
+    localStorage.clear();
+    bootstrapTheme();
+    expect(document.documentElement.dataset.accent).toBe("sage");
+  });
+});
+
+describe("主题色", () => {
+  it("applyAccent 写入 data-accent", () => {
+    applyAccent("apricot");
+    expect(document.documentElement.dataset.accent).toBe("apricot");
+  });
+
+  it("readCachedAccent 忽略非法值", () => {
+    expect(readCachedAccent()).toBe("sage");
+    localStorage.setItem("ntp.accent", "neon");
+    expect(readCachedAccent()).toBe("sage");
+    localStorage.setItem("ntp.accent", "salt");
+    expect(readCachedAccent()).toBe("salt");
+  });
+
+  it("saveAccentPreference 写入 IndexedDB、localStorage 并立即应用", async () => {
+    await saveAccentPreference("salt");
+    const row = await db.settings.get(1);
+    expect(row?.accent).toBe("salt");
+    expect(localStorage.getItem("ntp.accent")).toBe("salt");
+    expect(document.documentElement.dataset.accent).toBe("salt");
+  });
+
+  it("loadAccentPreference 从 IndexedDB 读取，无记录时回落 sage", async () => {
+    expect(await loadAccentPreference()).toBe("sage");
+    await db.settings.put({ ...DEFAULT_SETTINGS, accent: "rose" });
+    expect(await loadAccentPreference()).toBe("rose");
   });
 });
 
@@ -166,12 +209,12 @@ describe("handleSystemThemeChange", () => {
     expect(getCurrentPreference()).toBe("system");
     system.setMatches(true);
     handleSystemThemeChange();
-    expect(themeColorContents()).toEqual(["#000000", "#000000"]);
+    expect(themeColorContents()).toEqual(["#17130E", "#17130E"]);
     applyTheme("dark");
     system.setMatches(false);
     handleSystemThemeChange();
     expect(getCurrentPreference()).toBe("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(themeColorContents()).toEqual(["#000000", "#000000"]);
+    expect(themeColorContents()).toEqual(["#17130E", "#17130E"]);
   });
 });

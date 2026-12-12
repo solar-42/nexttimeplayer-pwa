@@ -14,7 +14,7 @@ export function SearchField({
   const [focused, setFocused] = useState(false);
   return (
     <div className="flex min-h-11 items-center">
-      <div className="flex h-9 w-full items-center rounded-[10px] bg-fill px-2.5">
+      <div className="flex h-9 w-full items-center rounded-control bg-fill px-2.5">
         <Magnifyingglass size={17} className="shrink-0 text-ink-2" />
         <input
           ref={inputRef}

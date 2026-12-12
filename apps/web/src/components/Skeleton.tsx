@@ -6,7 +6,7 @@ export function EventListSkeleton({ rows = 4 }: { rows?: number }) {
   return (
     <div role="status" className="space-y-2">
       <span className="sr-only">正在加载资料库…</span>
-      <div className="overflow-hidden rounded-xl bg-surface [&>*+*]:hairline-t">
+      <div className="overflow-hidden rounded-card bg-surface [&>*+*]:hairline-t">
         {Array.from({ length: rows }, (_, index) => (
           <div key={index} className="flex items-center gap-3 px-4 py-3">
             <Skeleton className="h-10 w-10 shrink-0" />

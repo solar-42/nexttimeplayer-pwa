@@ -22,7 +22,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render(): ReactNode {
     if (!this.state.hasError) return this.props.children;
     return (
-      <div className="flex flex-col items-center gap-3 rounded-xl bg-surface p-10 text-center">
+      <div className="flex flex-col items-center gap-3 rounded-card bg-surface p-10 text-center">
         <p className="font-medium">页面出错了</p>
         <p className="text-sm text-ink-2">资料库数据仍保存在本机，重新加载后可继续浏览。</p>
         <button

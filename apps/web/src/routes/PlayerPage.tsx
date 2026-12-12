@@ -82,7 +82,7 @@ export function PlayerPage() {
       return (
         <article className="space-y-4">
           {backHeader}
-          <section className="space-y-3 rounded-xl bg-surface p-4 text-center text-subhead">
+          <section className="space-y-3 rounded-card bg-surface p-4 text-center text-subhead">
             <p className="text-danger">{error}</p>
             <Button variant="tinted" onClick={retryLastEvent}>
               重试
@@ -110,10 +110,10 @@ export function PlayerPage() {
     <article className="space-y-8 player-enter">
       {backHeader}
       <span className="sr-only">{eventTitle}</span>
-      <div className={desktop ? "grid grid-cols-[320px_minmax(0,1fr)] items-start gap-10" : "space-y-8"}>
+      <div className={desktop ? "grid grid-cols-[320px_minmax(0,1fr)] items-start gap-12" : "space-y-8"}>
         <div
           aria-hidden="true"
-          className={`aspect-square overflow-hidden rounded-2xl shadow-lg ${desktop ? "w-80" : "mx-auto w-[280px]"}`}
+          className={`aspect-square overflow-hidden rounded-[24px] shadow-lg shadow-black/10 ${desktop ? "w-80" : "w-full"}`}
           style={{ background: `linear-gradient(135deg, ${from}, ${to})` }}
         >
           {coverUrl !== null ? (
@@ -121,8 +121,8 @@ export function PlayerPage() {
           ) : null}
         </div>
         <div className="space-y-8">
-          <section className={`space-y-2 ${desktop ? "" : "text-center"}`}>
-            <h1 className="text-title2 text-ink">{track.title}</h1>
+          <section className="space-y-2">
+            <h1 className="font-display text-[28px] font-bold leading-[1.3] text-ink lg:text-[30px]">{track.title}</h1>
             <p className="text-footnote text-ink-2">
               {track.setlistMatch ? setlistMatchLabel(track.setlistMatch) : track.sourceLabel}
             </p>
@@ -137,7 +137,7 @@ export function PlayerPage() {
             ) : null}
           </section>
           {error !== null ? (
-            <section className="space-y-2 rounded-xl bg-surface p-3 text-center text-subhead">
+            <section className="space-y-2 rounded-card bg-surface p-3 text-center text-subhead">
               <p className="text-danger">{error}</p>
               <Button variant="tinted" onClick={retry}>
                 重试
@@ -209,14 +209,14 @@ function InsetGroupQueue({
   return (
     <section>
       <h2 className="mb-2 px-1 text-headline text-ink">播放队列</h2>
-      <ol className="overflow-hidden rounded-xl bg-surface [&>li+li]:hairline-t">
+      <ol className="overflow-hidden rounded-card bg-surface [&>li+li]:hairline-t">
         {queue.map((item, index) => (
           <li key={`${item.trackKey}:${index}`}>
             <button
               type="button"
               onClick={() => onSelect(index)}
               className={`flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left text-body ${
-                index === currentIndex ? "bg-accent/[0.12] text-accent-text" : "text-ink hover:bg-fill"
+                index === currentIndex ? "bg-accent-wash text-accent-text" : "text-ink hover:bg-fill"
               }`}
             >
               <span className="tabular w-6 shrink-0 text-right text-footnote text-ink-2">{index + 1}</span>

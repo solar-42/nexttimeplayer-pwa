@@ -16,7 +16,7 @@ export function YearTimeline({ events }: { events: EventRecord[] }) {
       {years.map((year) => (
         <section key={year}>
           <h2 className="mb-2 px-4 text-footnote text-ink-2">{year}</h2>
-          <div className="overflow-hidden rounded-xl bg-surface [&>*+*]:hairline-t">
+          <div className="overflow-hidden rounded-card bg-surface [&>*+*]:hairline-t">
             {(groups.get(year) ?? []).map((event) => (
               <EventRow key={event.id} event={event} />
             ))}

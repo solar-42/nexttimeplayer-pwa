@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useLocation } from "react-router";
+import { BrandHeader } from "../components/BrandHeader";
 import { DesktopSidebar } from "../components/DesktopSidebar";
 import { MiniPlayer } from "../components/MiniPlayer";
 import { MobileTabBar } from "../components/MobileTabBar";
@@ -28,10 +29,10 @@ export function AppChrome({ children }: { children: ReactNode }) {
       {desktop ? <DesktopSidebar /> : null}
       <div
         className={`mx-auto w-full ${
-          desktop ? `px-6 pb-4 pt-4 ${wide ? "max-w-[1040px]" : "max-w-[840px]"}` : "px-4"
+          desktop ? `px-6 pb-4 pt-4 ${wide ? "max-w-[1040px]" : "max-w-[960px]"}` : "px-4"
         }`}
       >
-        {desktop ? <div id="page-header-slot" /> : null}
+        {desktop ? <div id="page-header-slot" /> : <BrandHeader />}
         <div className="space-y-2 pt-2">
           <OfflineBanner />
           <UpdateBanner />
@@ -47,8 +48,8 @@ export function AppChrome({ children }: { children: ReactNode }) {
               : isPlayer
                 ? "pb-[calc(env(safe-area-inset-bottom)+16px)]"
                 : hasTrack
-                  ? "pb-[calc(49px+56px+env(safe-area-inset-bottom)+16px)]"
-                  : "pb-[calc(49px+env(safe-area-inset-bottom)+16px)]"
+                  ? "pb-[calc(74px+56px+env(safe-area-inset-bottom)+16px)]"
+                  : "pb-[calc(74px+env(safe-area-inset-bottom)+16px)]"
           }
         >
           {children}

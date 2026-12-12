@@ -23,25 +23,10 @@ describe("HomePage 离线首屏", () => {
 });
 
 describe("HomePage 标题与安装横幅", () => {
-  it("移动端大标题用产品名，桌面端改用「首页」避免与侧边栏品牌重复", () => {
-    const mobile = render(<HomePage />);
-    expect(screen.getByText("NextTimePlayer")).toBeInTheDocument();
-    mobile.unmount();
-
-    const original = window.matchMedia;
-    window.matchMedia = ((query: string) => ({
-      matches: query === "(min-width: 1024px)",
-      media: query,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    })) as unknown as typeof window.matchMedia;
-    try {
-      render(<HomePage />);
-      expect(screen.getByText("首页")).toBeInTheDocument();
-      expect(screen.queryByText("NextTimePlayer")).toBeNull();
-    } finally {
-      window.matchMedia = original;
-    }
+  it("页面标题统一为「首页」，品牌名由外壳品牌头承担", () => {
+    render(<HomePage />);
+    expect(screen.getByRole("heading", { name: "首页" })).toBeInTheDocument();
+    expect(screen.queryByText("NextTimePlayer")).toBeNull();
   });
 
   it("安装横幅随首页内容区渲染，不再由全局 chrome 展示", async () => {

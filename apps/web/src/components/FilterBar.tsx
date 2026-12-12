@@ -22,7 +22,7 @@ export function FilterBar({
   onChange: (next: Filters) => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-2 rounded-xl bg-surface px-3">
+    <div className="flex flex-wrap items-center gap-x-2 rounded-card bg-surface px-3">
       <SelectField label="按年份筛选" value={filters.year} onChange={(year) => onChange({ ...filters, year })}>
         <option value="">全部年份</option>
         {years.map((year) => (

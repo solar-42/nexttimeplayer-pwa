@@ -33,7 +33,6 @@ export function SetlistPanel({ entries, status }: { entries: SetlistEntry[]; sta
           </ol>
         </div>
       ))}
-      <p className="text-footnote text-ink-2">歌单完整度：{setlistStatusLabel(status)}</p>
     </div>
   );
 }
