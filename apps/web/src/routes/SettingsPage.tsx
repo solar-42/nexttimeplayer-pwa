@@ -291,6 +291,9 @@ export function SettingsPage() {
 
       <InsetGroup title="关于">
         <div className="space-y-1 px-4 py-3 text-footnote text-ink-2">
+          <p>
+            版本 v{__APP_VERSION__} · 提交 {__COMMIT_SHA__}
+          </p>
           <p>演出资料来自 fddm 公共资料库（CC BY 4.0），整理者：蛋黄猫、Ray。</p>
           <p>B站 视频版权归原作者所有；本应用仅做个人流式收听，不在服务端存储或再分发。</p>
         </div>

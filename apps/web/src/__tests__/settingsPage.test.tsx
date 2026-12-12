@@ -169,3 +169,8 @@ it("groups settings into the five inset sections", async () => {
     expect(await screen.findByRole("heading", { name })).toBeInTheDocument();
   }
 });
+
+it("shows the app version and commit in the about section", async () => {
+  render(<SettingsPage />);
+  expect(await screen.findByText(new RegExp(`版本 v${__APP_VERSION__.replace(/\./g, "\\.")} · 提交 ${__COMMIT_SHA__}`))).toBeInTheDocument();
+});
