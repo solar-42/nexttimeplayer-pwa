@@ -268,22 +268,46 @@ function failPlayback(): void {
   usePlayerStore.setState({ loading: false, playing: false, error: `播放失败：${FALLBACK_HINT}` });
 }
 
+function bufferedEndOf(element: HTMLAudioElement): number {
+  const ranges: TimeRanges | undefined = element.buffered;
+  if (ranges === undefined || ranges.length === 0) return 0;
+  return ranges.end(ranges.length - 1);
+}
+
 function armWatchdog(token: number): void {
   clearWatchdog();
-  watchdogTimer = setTimeout(() => {
+  let lastBufferedEnd = 0;
+  let stalledTicks = 0;
+  const tick = (): void => {
     watchdogTimer = null;
     if (token !== loadToken) return;
     // 数据已就绪（canplay 早于武装时清理落空，或清理与时序竞争）不得重启健康播放
     if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
-    if (!retried) {
+    // Safari 逐段拉流每段都有 TTFB：只要缓冲还在增长就说明流仍在推进，重新计时而不是判死
+    const bufferedEnd = bufferedEndOf(audio);
+    if (bufferedEnd > lastBufferedEnd) {
+      lastBufferedEnd = bufferedEnd;
+      stalledTicks = 0;
+      watchdogTimer = setTimeout(tick, PLAYER_TIMINGS.watchdogMs);
+      return;
+    }
+    stalledTicks += 1;
+    if (stalledTicks === 1 && !retried) {
       retried = true;
       audio.load();
       void audio.play().catch(() => undefined);
-      armWatchdog(token);
+      lastBufferedEnd = 0;
+      stalledTicks = 0;
+      watchdogTimer = setTimeout(tick, PLAYER_TIMINGS.watchdogMs);
       return;
     }
-    failPlayback();
-  }, PLAYER_TIMINGS.watchdogMs);
+    if (stalledTicks >= 2) {
+      failPlayback();
+      return;
+    }
+    watchdogTimer = setTimeout(tick, PLAYER_TIMINGS.watchdogMs);
+  };
+  watchdogTimer = setTimeout(tick, PLAYER_TIMINGS.watchdogMs);
 }
 
 function seekBy(offset: number): void {

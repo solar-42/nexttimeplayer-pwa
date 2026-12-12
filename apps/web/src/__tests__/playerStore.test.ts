@@ -209,6 +209,32 @@ describe("播放降级与 Media Session", () => {
     }
   });
 
+  it("keeps waiting while the buffer keeps growing instead of failing", async () => {
+    PLAYER_TIMINGS.watchdogMs = 20;
+    const audio = getPlayerAudio();
+    // Safari 逐段拉流：数据在推进但迟迟不到 canplay，看门狗不得判死
+    Object.defineProperty(audio, "readyState", { configurable: true, get: () => HTMLMediaElement.HAVE_NOTHING });
+    const startedAt = Date.now();
+    Object.defineProperty(audio, "buffered", {
+      configurable: true,
+      get: () =>
+        ({
+          length: 1,
+          start: () => 0,
+          end: () => Math.floor((Date.now() - startedAt) / 5) + 1,
+        }) as unknown as TimeRanges,
+    });
+    try {
+      await usePlayerStore.getState().playEvent(event);
+      await new Promise((resolve) => setTimeout(resolve, 130));
+      expect(usePlayerStore.getState().error).toBeNull();
+      expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    } finally {
+      Reflect.deleteProperty(audio, "buffered");
+      Reflect.deleteProperty(audio, "readyState");
+    }
+  });
+
   it("retries once on an audio error event, then degrades and can retry manually", async () => {
     await usePlayerStore.getState().playEvent(event);
     await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1));

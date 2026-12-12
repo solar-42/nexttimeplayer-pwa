@@ -1,6 +1,16 @@
 /// <reference lib="webworker" />
 import { dedupeManifest } from "./sw/manifest";
-import { parseRangeHeader } from "./sw/range";
+import {
+  AudioFillController,
+  FILL_MAX_BYTES,
+  FILL_RETRY_MS,
+  FILL_WAIT_MS,
+  fillUrlFor,
+  isWebKitLike,
+  offlineKeyFor,
+  parseStreamParams,
+  serveBlobResponse,
+} from "./sw/stream";
 
 declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<{ url: string; revision: string | null }>;
@@ -9,6 +19,7 @@ declare const self: ServiceWorkerGlobalScope & {
 const AUDIO_CACHE = "audio-v1";
 const AUDIO_HOST = "offline.local";
 const AUDIO_PATH = "/audio/";
+const STREAM_PATH = "/api/bili/stream";
 const PRECACHE_PREFIX = "app-shell-";
 
 const MANIFEST = dedupeManifest(self.__WB_MANIFEST);
@@ -54,6 +65,48 @@ self.addEventListener("message", (event) => {
   }
 });
 
+const filler = new AudioFillController({
+  fetchImpl: (url, init) => fetch(url, init),
+  openCache: () => caches.open(AUDIO_CACHE),
+  // 省流量模式绝不后台整段下载；Chromium 系才会暴露 connection，WebKit 无此 API 按允许处理
+  shouldFill: () => {
+    const connection = (self.navigator as WorkerNavigator & { connection?: { saveData?: boolean } }).connection;
+    return connection?.saveData !== true;
+  },
+  maxBytes: FILL_MAX_BYTES,
+  retryMs: FILL_RETRY_MS,
+});
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function handleStream(request: Request, url: URL): Promise<Response> {
+  const params = parseStreamParams(url);
+  if (params === null) return fetch(request);
+  const key = offlineKeyFor(params.bvid, params.cid);
+  const cache = await caches.open(AUDIO_CACHE);
+  const cached = await cache.match(key);
+  if (cached !== undefined) {
+    return serveBlobResponse(request, await cached.blob(), cached.headers);
+  }
+  // WebKit 引擎先整段缓存再应答；等它落盘（上限 FILL_WAIT_MS），超时/失败才回退透传
+  if (isWebKitLike(self.navigator.userAgent)) {
+    filler.ensure(key, fillUrlFor(params));
+  }
+  const pending = filler.pending(key);
+  if (pending !== undefined) {
+    await Promise.race([pending, delay(FILL_WAIT_MS)]);
+    const afterWait = await cache.match(key);
+    if (afterWait !== undefined) {
+      return serveBlobResponse(request, await afterWait.blob(), afterWait.headers);
+    }
+  }
+  return fetch(request);
+}
+
 async function handleAudio(request: Request, url: URL): Promise<Response> {
   const cache = await caches.open(AUDIO_CACHE);
   const cached = await cache.match(url.href);
@@ -67,19 +120,7 @@ async function handleAudio(request: Request, url: URL): Promise<Response> {
     }
     return new Response(null, { status: 404 });
   }
-  const blob = await cached.blob();
-  const headers = new Headers(cached.headers);
-  headers.set("accept-ranges", "bytes");
-  const range = parseRangeHeader(request.headers.get("range"), blob.size);
-  if (range === "unsatisfiable") {
-    return new Response(null, { status: 416, headers: { "content-range": `bytes */${blob.size}` } });
-  }
-  if (range === null) {
-    return new Response(blob, { status: 200, headers });
-  }
-  headers.set("content-range", `bytes ${range.start}-${range.end}/${blob.size}`);
-  headers.set("content-length", String(range.end - range.start + 1));
-  return new Response(blob.slice(range.start, range.end + 1), { status: 206, headers });
+  return serveBlobResponse(request, await cached.blob(), cached.headers);
 }
 
 async function networkFirstNavigation(request: Request): Promise<Response> {
@@ -108,6 +149,10 @@ self.addEventListener("fetch", (event) => {
   }
   if (event.request.mode === "navigate") {
     event.respondWith(networkFirstNavigation(event.request));
+    return;
+  }
+  if (event.request.method === "GET" && url.origin === self.location.origin && url.pathname === STREAM_PATH) {
+    event.respondWith(handleStream(event.request, url));
     return;
   }
   if (event.request.method === "GET" && url.origin === self.location.origin) {
