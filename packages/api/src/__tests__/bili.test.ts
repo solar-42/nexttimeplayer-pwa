@@ -104,7 +104,10 @@ const AUDIO_HIGH = "https://upos.example.com/audio-30280.m4s?deadline=9999999999
 const AUDIO_LOW = "https://upos.example.com/audio-30232.m4s?deadline=9999999999";
 
 function playurlRoute(
-  urls: { high?: string; low?: string } = { high: AUDIO_HIGH, low: AUDIO_LOW },
+  urls: { high?: string; low?: string; highBackups?: string[]; lowBackups?: string[] } = {
+    high: AUDIO_HIGH,
+    low: AUDIO_LOW,
+  },
   durl?: Array<{ url: string }>,
 ): Route {
   return {
@@ -116,8 +119,8 @@ function playurlRoute(
           dash: {
             audio: [
               { id: 30216, baseUrl: "https://upos.example.com/audio-30216.m4s" },
-              { id: 30280, baseUrl: urls.high },
-              { id: 30232, baseUrl: urls.low },
+              { id: 30280, baseUrl: urls.high, backupUrl: urls.highBackups ?? [] },
+              { id: 30232, baseUrl: urls.low, backupUrl: urls.lowBackups ?? [] },
             ],
           },
           durl,
@@ -235,6 +238,63 @@ describe("bili stream", () => {
     const res = await app.request(`${streamQuery}high`);
     expect(res.status).toBe(502);
     expect(((await res.json()) as { error: string }).error).toBe("upstream_unavailable");
+  });
+
+  it("falls back to the backup cdn url when the primary fails", async () => {
+    const bad = "https://upos-bad.example.com/audio-30280.m4s";
+    const backup = "https://upos-good.example.com/audio-30280.m4s?deadline=9999999999";
+    const { fetch: upstream, calls } = routedFetch([
+      playurlRoute({ high: bad, low: AUDIO_LOW, highBackups: [backup] }),
+      audioRoute(backup, 206),
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(`${streamQuery}high`, { headers: { Range: "bytes=0-2" } });
+    expect(res.status).toBe(206);
+    expect(calls.some((c) => c.url === backup)).toBe(true);
+  });
+
+  it("times out a stalled candidate and rotates to the next one", async () => {
+    const stalled = "https://upos-stall.example.com/audio-30280.m4s";
+    const backup = "https://upos-good.example.com/audio-30280b.m4s?deadline=9999999999";
+    const { fetch: base } = routedFetch([
+      playurlRoute({ high: stalled, low: AUDIO_LOW, highBackups: [backup] }),
+      audioRoute(backup, 206),
+    ]);
+    const upstream = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith("https://upos-stall.example.com/")) {
+        return await new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        });
+      }
+      return base(input, init);
+    }) as typeof fetch;
+    const app = createApiApp({ fetchUpstream: upstream, audioTtfbMs: 25 });
+    const res = await app.request(`${streamQuery}high`, { headers: { Range: "bytes=0-2" } });
+    expect(res.status).toBe(206);
+  });
+
+  it("tries a failed host only once per request", async () => {
+    const stalled1 = "https://upos-stall.example.com/a1.m4s";
+    const stalled2 = "https://upos-stall.example.com/a2.m4s";
+    const backup = "https://upos-good.example.com/a3.m4s?deadline=9999999999";
+    const { fetch: base } = routedFetch([
+      playurlRoute({ high: stalled1, low: AUDIO_LOW, highBackups: [stalled2, backup] }),
+      audioRoute(backup, 206),
+    ]);
+    let stallCalls = 0;
+    const upstream = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith("https://upos-stall.example.com/")) {
+        stallCalls += 1;
+        return await new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        });
+      }
+      return base(input, init);
+    }) as typeof fetch;
+    const app = createApiApp({ fetchUpstream: upstream, audioTtfbMs: 25 });
+    const res = await app.request(`${streamQuery}high`, { headers: { Range: "bytes=0-2" } });
+    expect(res.status).toBe(206);
+    expect(stallCalls).toBe(1);
   });
 
   it("rejects invalid parameters", async () => {

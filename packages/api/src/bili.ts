@@ -10,10 +10,13 @@ import type { ApiEnv, AppBindings } from "./env";
 
 export interface BiliDeps {
   fetchUpstream?: typeof fetch;
+  audioTtfbMs?: number;
 }
 
 const VIEW_URL = "https://api.bilibili.com/x/web-interface/view";
 const RELAY_TIMEOUT_MS = 10_000;
+const AUDIO_TTFB_MS = 5_000;
+const AUDIO_HOST_COOLDOWN_MS = 5 * 60 * 1000;
 const RELAY_FINAL_URL_HEADER = "x-relay-final-url";
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -96,9 +99,26 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     return api;
   };
 
-  const audioCache = new Map<string, { url: string; expiresAt: number }>();
+  const audioCache = new Map<string, { urls: string[]; expiresAt: number }>();
+  // B站 CDN 个别镜面对 CF 出口处于黑洞状态（首字节无限挂起），冷却期内排到候选末尾
+  const badHosts = new Map<string, number>();
 
-  type AudioTarget = { kind: "ok"; url: string; expiresAt: number } | { kind: "unsupported" } | { kind: "error" };
+  type AudioTarget = { kind: "ok"; urls: string[]; expiresAt: number } | { kind: "unsupported" } | { kind: "error" };
+
+  function hostOf(url: string): string {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return "";
+    }
+  }
+
+  function orderCandidates(urls: string[]): string[] {
+    const now = Date.now();
+    const healthy = urls.filter((u) => (badHosts.get(hostOf(u)) ?? 0) <= now);
+    const cooling = urls.filter((u) => (badHosts.get(hostOf(u)) ?? 0) > now);
+    return [...healthy, ...cooling];
+  }
 
   function expiryOf(url: string): number {
     const capped = Date.now() + URL_TTL_CAP_MS;
@@ -130,16 +150,21 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     }
     if (json.code !== 0 || !json.data) return { kind: "error" };
     const audio = json.data.dash?.audio ?? [];
-    let url: string | null = null;
+    const urls: string[] = [];
+    const seen = new Set<string>();
+    const push = (candidate: string | undefined): void => {
+      if (candidate !== undefined && candidate !== "" && !seen.has(candidate)) {
+        seen.add(candidate);
+        urls.push(candidate);
+      }
+    };
     for (const id of QUALITY_PRIORITY[q]) {
       const hit = audio.find((a) => a.id === id);
-      const candidate = hit?.baseUrl ?? hit?.backupUrl?.[0] ?? null;
-      if (candidate !== null) {
-        url = candidate;
-        break;
-      }
+      if (hit === undefined) continue;
+      push(hit.baseUrl);
+      for (const backup of hit.backupUrl ?? []) push(backup);
     }
-    if (url === null) {
+    if (urls.length === 0) {
       const fallback = json.data.durl?.[0]?.url ?? null;
       if (fallback === null) return { kind: "unsupported" };
       let pathname: string;
@@ -149,21 +174,51 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
         return { kind: "unsupported" };
       }
       if (!pathname.endsWith(".mp4")) return { kind: "unsupported" };
-      url = fallback;
+      push(fallback);
     }
-    const target = { url, expiresAt: expiryOf(url) };
+    const firstUrl = urls[0];
+    if (firstUrl === undefined) return { kind: "unsupported" };
+    const target = { urls, expiresAt: expiryOf(firstUrl) };
     if (target.expiresAt > Date.now()) audioCache.set(key, target);
     return { kind: "ok", ...target };
   }
 
-  async function fetchAudio(url: string, range: string | null): Promise<Response | null> {
+  // 超时仅约束首字节：拿到响应头即清定时器，音频流本体不受 5s 限制
+  async function fetchAudio(url: string, range: string | null, ttfbMs: number): Promise<Response | null> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ttfbMs);
     try {
       const headers: Record<string, string> = { ...UPSTREAM_HEADERS };
       if (range !== null) headers.Range = range;
-      return await fetchUpstream(url, { headers });
+      return await fetchUpstream(url, { headers, signal: controller.signal });
     } catch {
       return null;
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  type PickResult = { kind: "ok"; response: Response } | { kind: "stale" } | { kind: "failed" };
+
+  async function pickAudio(urls: string[], range: string | null, ttfbMs: number): Promise<PickResult> {
+    const triedHosts = new Set<string>();
+    let stale = false;
+    for (const url of orderCandidates(urls)) {
+      const host = hostOf(url);
+      if (triedHosts.has(host)) continue;
+      triedHosts.add(host);
+      const response = await fetchAudio(url, range, ttfbMs);
+      if (response !== null && (response.status === 200 || response.status === 206)) {
+        badHosts.delete(host);
+        return { kind: "ok", response };
+      }
+      if (response !== null && (response.status === 403 || response.status === 410)) {
+        stale = true;
+        continue;
+      }
+      if (response === null) badHosts.set(host, Date.now() + AUDIO_HOST_COOLDOWN_MS);
+    }
+    return stale ? { kind: "stale" } : { kind: "failed" };
   }
 
   async function resolveBvidFromUrl(raw: string, api: typeof fetch): Promise<string | null> {
@@ -246,20 +301,20 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     if (!CID_RE.test(cid)) return jsonError(400, "invalid_cid");
     if (q !== "high" && q !== "low") return jsonError(400, "invalid_q");
     const range = c.req.query("full") === "1" ? null : (c.req.header("range") ?? null);
+    const ttfbMs = deps.audioTtfbMs ?? AUDIO_TTFB_MS;
 
     const first = await resolveAudio(bvid, cid, q, api);
     if (first.kind === "unsupported") return jsonError(415, "flv_unsupported");
     if (first.kind === "error") return jsonError(502, "upstream_unavailable");
-    let upstream = await fetchAudio(first.url, range);
-    if (upstream !== null && (upstream.status === 403 || upstream.status === 410)) {
+    let picked = await pickAudio(first.urls, range, ttfbMs);
+    if (picked.kind === "stale") {
       audioCache.delete(`${bvid}:${cid}:${q}`);
       const second = await resolveAudio(bvid, cid, q, api);
       if (second.kind !== "ok") return jsonError(502, "upstream_unavailable");
-      upstream = await fetchAudio(second.url, range);
+      picked = await pickAudio(second.urls, range, ttfbMs);
     }
-    if (upstream === null || (upstream.status !== 200 && upstream.status !== 206)) {
-      return jsonError(502, "upstream_unavailable");
-    }
+    if (picked.kind !== "ok") return jsonError(502, "upstream_unavailable");
+    const upstream = picked.response;
     const headers = new Headers();
     for (const name of PASSTHROUGH_HEADERS) {
       const value = upstream.headers.get(name);

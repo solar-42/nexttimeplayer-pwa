@@ -13,6 +13,7 @@ import { mountGhRoutes } from "./gh";
 export interface ApiDeps {
   fetchUpstream?: typeof fetch;
   now?: () => number;
+  audioTtfbMs?: number;
 }
 
 const SHA_RE = /^[0-9a-f]{64}$/;
@@ -82,7 +83,7 @@ export function createApiApp(deps: ApiDeps = {}): Hono<AppBindings> {
     c.res.headers.set("Access-Control-Allow-Origin", "*");
   });
 
-  mountBiliRoutes(app, { fetchUpstream });
+  mountBiliRoutes(app, { fetchUpstream, audioTtfbMs: deps.audioTtfbMs });
   mountGhRoutes(app, { fetchUpstream, now: deps.now });
 
   const waitUntilFor = (c: { executionCtx?: { waitUntil?: (p: Promise<unknown>) => void } }) =>
