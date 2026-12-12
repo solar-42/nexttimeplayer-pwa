@@ -11,6 +11,7 @@ const sample = {
   bvid: "BV1Md4y1T7VW",
   title: "房东的猫《云烟成雨》现场",
   desc: "",
+  pic: "https://i0.hdslb.com/bfs/archive/cover.jpg",
   duration: 300,
   pages: [{ cid: 123456, page: 1, part: "P1 云烟成雨", duration: 300 }],
 };
@@ -28,6 +29,12 @@ describe("B站 resolve 契约", () => {
 
   it("rejects an empty pages array", () => {
     expect(biliResolveResponseSchema.safeParse({ ...sample, pages: [] }).success).toBe(false);
+  });
+
+  it("keeps the pic and defaults it to an empty string when absent", () => {
+    const { pic, ...withoutPic } = sample;
+    expect(biliResolveResponseSchema.parse(sample).pic).toBe(pic);
+    expect(biliResolveResponseSchema.parse(withoutPic).pic).toBe("");
   });
 
   it("exports BVID_RE matching canonical BV ids only", () => {

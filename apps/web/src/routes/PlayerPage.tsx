@@ -7,6 +7,7 @@ import { BackwardEnd, ChevronLeft, ForwardEnd, Pause, Play, SpeakerWave, ArrowUp
 import { Button } from "../components/ui/Button";
 import { useIsDesktop } from "../app/useIsDesktop";
 import { coverColors } from "../lib/cover";
+import { useCoverUrl } from "../lib/coverCache";
 import { getSettings } from "../lib/db";
 import { formatClock, setlistMatchLabel } from "../lib/format";
 import { usePlayerStore } from "../lib/playerStore";
@@ -67,6 +68,7 @@ export function PlayerPage() {
   );
 
   const track = queue[currentIndex];
+  const coverUrl = useCoverUrl(track?.coverPic);
   if (track === undefined) {
     if (loading) {
       return (
@@ -97,7 +99,7 @@ export function PlayerPage() {
     return (
       <div className="space-y-4">
         {backHeader}
-        <EmptyState title="还没有播放队列" hint="打开演出的详情页，点击「播放整场」" />
+        <EmptyState title="还没有播放队列" hint="打开演出的详情页，点击「播放现场音频」" />
       </div>
     );
   }
@@ -111,9 +113,13 @@ export function PlayerPage() {
       <div className={desktop ? "grid grid-cols-[320px_minmax(0,1fr)] items-start gap-10" : "space-y-8"}>
         <div
           aria-hidden="true"
-          className={`aspect-square rounded-2xl shadow-lg ${desktop ? "w-80" : "mx-auto w-[280px]"}`}
+          className={`aspect-square overflow-hidden rounded-2xl shadow-lg ${desktop ? "w-80" : "mx-auto w-[280px]"}`}
           style={{ background: `linear-gradient(135deg, ${from}, ${to})` }}
-        />
+        >
+          {coverUrl !== null ? (
+            <img data-testid="track-cover" src={coverUrl} alt="" className="h-full w-full object-cover" />
+          ) : null}
+        </div>
         <div className="space-y-8">
           <section className={`space-y-2 ${desktop ? "" : "text-center"}`}>
             <h1 className="text-title2 text-ink">{track.title}</h1>

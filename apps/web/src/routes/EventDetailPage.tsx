@@ -54,25 +54,26 @@ export function EventDetailPage() {
           ].join(" · ") || "地点未知"}
         </p>
       </header>
+      {hasBiliVideo ? (
+        <Button
+          variant="filled"
+          disabled={playerLoading}
+          onClick={() => {
+            void playEvent(event);
+            navigate("/player");
+          }}
+          className="w-full"
+        >
+          播放现场音频
+        </Button>
+      ) : null}
       <InsetGroup title="歌单">
         <div className="px-4 py-3">
           <SetlistPanel entries={data.setlist} status={data.setlistStatus} />
         </div>
       </InsetGroup>
       <InsetGroup title="现场视频">
-        <div className="space-y-3 px-4 py-3">
-          {hasBiliVideo ? (
-            <Button
-              variant="filled"
-              disabled={playerLoading}
-              onClick={() => {
-                void playEvent(event);
-                navigate("/player");
-              }}
-            >
-              播放整场
-            </Button>
-          ) : null}
+        <div className="px-4 py-3">
           <LinkList links={data.links} />
         </div>
       </InsetGroup>

@@ -18,6 +18,7 @@ vi.mock("../lib/bili", () => {
     bvid: "BV1Md4y1T7VW",
     title: "长春站巡演全场",
     desc: "秋酿 云烟成雨",
+    pic: "http://i0.hdslb.com/bfs/archive/cover.jpg",
     duration: 3600,
     pages: [{ cid: "333", page: 1, part: "", duration: 3600 }],
   };
@@ -109,6 +110,7 @@ beforeEach(async () => {
 afterEach(() => {
   usePlayerStore.getState().stop();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function renderAt(path: string) {
@@ -141,6 +143,8 @@ describe("PlayerPage", () => {
     renderAt("/player");
     expect(await screen.findByRole("heading", { name: "秋酿 (Live)" })).toBeInTheDocument();
     expect(screen.getByText("播放队列")).toBeInTheDocument();
+    // 无封面地址时保留渐变底，不渲染图片
+    expect(screen.queryByTestId("track-cover")).toBeNull();
     // /player 上全局 MiniPlayer 已隐藏（重复徽标不再出现），断言仍限定到播放页本体
     expect(within(screen.getByRole("article")).getByText(/歌单第 1 首 · 秋酿/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /在 B站 看原视频/ })).toHaveAttribute("href", trackA.sourceUrl);
@@ -148,6 +152,20 @@ describe("PlayerPage", () => {
     expect(screen.queryByText("\u23ee")).toBeNull();
     expect(screen.queryByText("\u23f8")).toBeNull();
     expect(screen.getByRole("button", { name: "上一首" }).querySelector("svg")).not.toBeNull();
+  });
+
+  it("renders the B站 video cover when the current track carries one", async () => {
+    const pic = "http://i0.hdslb.com/bfs/archive/cover.jpg";
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL) =>
+        new Response(new Uint8Array([1]), { headers: { "content-type": "image/jpeg" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    usePlayerStore.setState({ queue: [{ ...trackA, coverPic: pic }], currentIndex: 0 });
+    renderAt("/player");
+    const img = await screen.findByTestId("track-cover");
+    expect(img.getAttribute("src")).toBe("data:image/jpeg;base64,AQ==");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/bili/cover?src=${encodeURIComponent(pic)}`);
   });
 
   it("switches tracks when a queue row is selected", async () => {
@@ -274,7 +292,10 @@ describe("EventDetailPage 播放入口", () => {
   it("starts the whole event playback and navigates to the player", async () => {
     const user = userEvent.setup();
     renderAt(`/events/${eventId}`);
-    await user.click(await screen.findByRole("button", { name: "播放整场" }));
+    const play = await screen.findByRole("button", { name: "播放现场音频" });
+    const setlist = screen.getByRole("heading", { name: "歌单" });
+    expect(play.compareDocumentPosition(setlist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(play);
     expect(await screen.findByText("播放队列")).toBeInTheDocument();
     expect(biliApi.resolve).toHaveBeenCalledWith("https://www.bilibili.com/video/BV1Md4y1T7VW/");
     expect((await screen.findAllByText("长春站巡演全场")).length).toBeGreaterThan(0);
@@ -308,6 +329,6 @@ describe("EventDetailPage 播放入口", () => {
     });
     renderAt("/events/33333333-3333-4333-8333-333333333333");
     expect(await screen.findByText("长春站巡演")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "播放整场" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "播放现场音频" })).toBeNull();
   });
 });

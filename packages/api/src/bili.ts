@@ -32,6 +32,8 @@ const QUALITY_PRIORITY: Record<"high" | "low", number[]> = {
   low: [30232, 30216],
 };
 const PASSTHROUGH_HEADERS = ["content-range", "accept-ranges", "content-length", "content-type"];
+const COVER_MAX_BYTES = 8 * 1024 * 1024;
+const COVER_CACHE_CONTROL = "public, max-age=604800";
 
 const jsonError = (status: number, code: string) => Response.json({ error: code }, { status });
 
@@ -41,6 +43,7 @@ interface ViewJson {
     bvid?: string;
     title?: string;
     desc?: string;
+    pic?: string;
     duration?: number;
     pages?: Array<{ cid?: number | string; page?: number; part?: string; duration?: number }>;
   };
@@ -64,6 +67,20 @@ interface WbiV2Json {
 }
 
 const bvidInText = (text: string): string | null => text.match(/BV[0-9A-Za-z]{10}/)?.[0] ?? null;
+
+// view 返回的封面常为 http:// 或协议相对地址，统一升到 https；非法地址视为无封面
+function normalizePic(raw: string | undefined): string {
+  if (raw === undefined || raw === "") return "";
+  const candidate = raw.startsWith("//") ? `https:${raw}` : raw;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    parsed.protocol = "https:";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
 
 // B站 风控封禁 Cloudflare 出口（HTTP 412 / code -412），元数据请求经家用中转转发
 function relayFetchFor(base: string, key: string, direct: typeof fetch): typeof fetch {
@@ -260,6 +277,7 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
       bvid: data.bvid ?? bvid,
       title: data.title ?? "",
       desc: data.desc ?? "",
+      pic: normalizePic(data.pic),
       duration: data.duration ?? 0,
       pages: (data.pages ?? []).map((p, index) => ({
         cid: String(p.cid ?? ""),
@@ -360,7 +378,7 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     return Response.json({ subtitles }, { headers: { "Cache-Control": "no-store" } });
   });
 
-  function isAllowedSubtitleHost(host: string): boolean {
+  function isAllowedHdslbHost(host: string): boolean {
     return host === "hdslb.com" || host.endsWith(".hdslb.com");
   }
 
@@ -373,7 +391,7 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     } catch {
       return jsonError(400, "invalid_src");
     }
-    if ((target.protocol !== "https:" && target.protocol !== "http:") || !isAllowedSubtitleHost(target.hostname)) {
+    if ((target.protocol !== "https:" && target.protocol !== "http:") || !isAllowedHdslbHost(target.hostname)) {
       return jsonError(400, "invalid_src");
     }
     // 字幕 CDN 不需要也不得携带用户 Cookie
@@ -388,5 +406,55 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     const parsed = biliSubtitleBodySchema.safeParse(json);
     if (!parsed.success) return jsonError(502, "upstream_unavailable");
     return Response.json(parsed.data, { headers: { "Cache-Control": "no-store" } });
+  });
+
+  // 封面仅从 B站 图床 *.hdslb.com 取图，不带 Cookie；公开资源允许边缘与浏览器缓存
+  app.get("/api/bili/cover", async (c) => {
+    const src = c.req.query("src");
+    if (src === undefined || src === "") return jsonError(400, "missing_param");
+    let target: URL;
+    try {
+      target = new URL(src);
+    } catch {
+      return jsonError(400, "invalid_src");
+    }
+    if ((target.protocol !== "https:" && target.protocol !== "http:") || !isAllowedHdslbHost(target.hostname)) {
+      return jsonError(400, "invalid_src");
+    }
+    target.protocol = "https:";
+    const api = apiFor(c.env);
+    const attempt = async (url: string): Promise<Response | null> => {
+      try {
+        const res = await api(url, { headers: UPSTREAM_HEADERS });
+        if (!res.ok) return null;
+        const type = res.headers.get("content-type") ?? "";
+        return type.toLowerCase().startsWith("image/") ? res : null;
+      } catch {
+        return null;
+      }
+    };
+    // B站 图床支持 @宽_高_裁剪 参数：播放页封面只需 ~672px，取 webp 大幅减小传输与缓存体积
+    const renderedPath = target.pathname.includes("@")
+      ? null
+      : `${target.pathname}@672w_378h_1c.webp`;
+    let upstream: Response | null = null;
+    if (renderedPath !== null) {
+      const rendered = new URL(target.toString());
+      rendered.pathname = renderedPath;
+      upstream = await attempt(rendered.toString());
+    }
+    if (upstream === null) upstream = await attempt(target.toString());
+    if (upstream === null) return jsonError(502, "upstream_unavailable");
+    const contentType = upstream.headers.get("content-type") ?? "";
+    const declaredLength = Number(upstream.headers.get("content-length") ?? "");
+    if (Number.isFinite(declaredLength) && declaredLength > COVER_MAX_BYTES) {
+      return jsonError(502, "upstream_unavailable");
+    }
+    const headers = new Headers();
+    headers.set("Content-Type", contentType);
+    const contentLength = upstream.headers.get("content-length");
+    if (contentLength !== null) headers.set("Content-Length", contentLength);
+    headers.set("Cache-Control", COVER_CACHE_CONTROL);
+    return new Response(upstream.body, { status: 200, headers });
   });
 }

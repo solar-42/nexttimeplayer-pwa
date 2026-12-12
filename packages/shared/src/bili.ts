@@ -14,6 +14,7 @@ export const biliResolveResponseSchema = z.object({
   bvid: z.string().regex(BVID_RE),
   title: z.string(),
   desc: z.string(),
+  pic: z.string().default(""),
   duration: z.number().nonnegative(),
   pages: z.array(biliPageSchema).min(1),
 });

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Link } from "react-router";
 import { PageHeader } from "../components/PageHeader";
 import { Button } from "../components/ui/Button";
 import { InsetGroup } from "../components/ui/InsetGroup";
@@ -257,11 +258,13 @@ export function SettingsPage() {
           {groups.length > 0 ? (
             <ul className="divide-y divide-line rounded-[10px] bg-fill">
               {groups.map(([eventId, group]) => (
-                <li key={eventId} className="flex min-h-11 items-center gap-3 px-3 py-2">
-                  <span className="flex-1 truncate text-body text-ink">{eventTitleOf(eventId)}</span>
-                  <span className="tabular shrink-0 text-caption text-ink-2">
-                    {group.count} 首 · {formatBytes(group.bytes)}
-                  </span>
+                <li key={eventId} className="flex items-center gap-3 px-3">
+                  <Link to={`/events/${eventId}`} className="flex min-h-11 min-w-0 flex-1 items-center gap-3">
+                    <span className="min-w-0 flex-1 truncate text-body text-ink">{eventTitleOf(eventId)}</span>
+                    <span className="tabular shrink-0 text-caption text-ink-2">
+                      {group.count} 首 · {formatBytes(group.bytes)}
+                    </span>
+                  </Link>
                   <Button
                     variant="plain"
                     aria-label="删除该场缓存"

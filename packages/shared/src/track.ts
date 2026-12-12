@@ -16,6 +16,7 @@ export interface Track {
   sourceIndex: number;
   sourceLabel: string;
   sourceUrl: string;
+  coverPic?: string;
   setlistMatch: TrackSetlistMatch | null;
 }
 

@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { useIsDesktop } from "../app/useIsDesktop";
 import { coverColors } from "../lib/cover";
+import { useCoverUrl } from "../lib/coverCache";
 import { setlistMatchLabel } from "../lib/format";
 import { usePlayerStore } from "../lib/playerStore";
 import { BackwardEnd, ForwardEnd, Pause, Play } from "./icons";
@@ -18,6 +19,7 @@ export function MiniPlayer() {
   const prev = usePlayerStore((s) => s.prev);
 
   const track = queue[currentIndex];
+  const coverUrl = useCoverUrl(track?.coverPic);
   if (track === undefined) return null;
   const [from, to] = coverColors(track.eventId);
   const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
@@ -33,9 +35,11 @@ export function MiniPlayer() {
       <div className={`mx-auto flex h-14 items-center gap-3 px-4 ${desktop ? "max-w-[840px] px-6" : ""}`}>
         <div
           aria-hidden="true"
-          className="h-10 w-10 shrink-0 rounded-lg"
+          className="h-10 w-10 shrink-0 overflow-hidden rounded-lg"
           style={{ background: `linear-gradient(140deg, ${from}, ${to})` }}
-        />
+        >
+          {coverUrl !== null ? <img src={coverUrl} alt="" className="h-full w-full object-cover" /> : null}
+        </div>
         <Link to="/player" className="min-w-0 flex-1">
           <p className="truncate text-headline text-ink">{loading ? "加载中…" : track.title}</p>
           <p className="truncate text-footnote text-ink-2">

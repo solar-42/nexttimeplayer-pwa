@@ -379,6 +379,7 @@ describe("并发播放与恢复桥接", () => {
     bvid: "BV1Md4y1T7VW",
     title: "长春站巡演全场",
     desc: "",
+    pic: "",
     duration: 600,
     pages: [
       { cid: "111", page: 1, part: "云烟成雨", duration: 300 },
@@ -389,6 +390,7 @@ describe("并发播放与恢复桥接", () => {
     bvid: "BV1xx411c7mD",
     title: "另一场",
     desc: "",
+    pic: "",
     duration: 100,
     pages: [{ cid: "999", page: 1, part: "秋酿", duration: 100 }],
   };

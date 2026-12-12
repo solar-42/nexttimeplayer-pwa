@@ -20,6 +20,7 @@ function resolveFixture(overrides: Partial<BiliResolveResponse> = {}): BiliResol
     bvid: "BV1Md4y1T7VW",
     title: "房东的猫 长春站 live",
     desc: "秋酿 云烟成雨",
+    pic: "",
     duration: 600,
     pages: [{ cid: "111", page: 1, part: "", duration: 600 }],
     ...overrides,

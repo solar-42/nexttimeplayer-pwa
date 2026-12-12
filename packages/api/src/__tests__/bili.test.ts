@@ -24,6 +24,7 @@ const viewBody = JSON.stringify({
     bvid: "BV1Md4y1T7VW",
     title: "长春站巡演全场",
     desc: "秋酿 云烟成雨",
+    pic: "http://i0.hdslb.com/bfs/archive/cover.jpg",
     duration: 3600,
     pages: [{ cid: 111, page: 1, part: "完整版", duration: 3600 }],
   },
@@ -40,8 +41,9 @@ describe("bili resolve", () => {
     const app = createApiApp({ fetchUpstream: upstream });
     const res = await app.request("/api/bili/resolve?bvid=BV1Md4y1T7VW");
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { bvid: string; pages: Array<{ cid: string; part: string }> };
+    const body = (await res.json()) as { bvid: string; pic: string; pages: Array<{ cid: string; part: string }> };
     expect(body.bvid).toBe("BV1Md4y1T7VW");
+    expect(body.pic).toBe("https://i0.hdslb.com/bfs/archive/cover.jpg");
     expect(body.pages[0]?.cid).toBe("111");
     expect(body.pages[0]?.part).toBe("完整版");
   });
@@ -430,6 +432,95 @@ describe("bili subtitle proxy", () => {
     expect((await app.request(`/api/bili/subtitle?src=${src500}`)).status).toBe(502);
     const srcBad = encodeURIComponent("https://i0.hdslb.com/bad.json");
     expect((await app.request(`/api/bili/subtitle?src=${srcBad}`)).status).toBe(502);
+  });
+});
+
+describe("bili cover proxy", () => {
+  const coverBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+  it("proxies whitelisted hdslb images over https without forwarding cookies", async () => {
+    const { fetch: upstream, calls } = routedFetch([
+      {
+        match: (url) => url.startsWith("https://i0.hdslb.com/"),
+        handle: () =>
+          new Response(coverBytes, {
+            headers: { "content-type": "image/jpeg", "content-length": String(coverBytes.byteLength) },
+          }),
+      },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const src = encodeURIComponent("http://i0.hdslb.com/bfs/archive/cover.jpg");
+    const res = await app.request(`/api/bili/cover?src=${src}`, {
+      headers: { "X-Bili-Cookie": "SESSDATA=leak" },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/jpeg");
+    expect(res.headers.get("cache-control")).toBe("public, max-age=604800");
+    expect(res.headers.get("set-cookie")).toBeNull();
+    const call = calls[0];
+    expect(call?.url.startsWith("https://i0.hdslb.com/")).toBe(true);
+    expect(call?.url.endsWith(".jpg@672w_378h_1c.webp")).toBe(true);
+    const headers = call?.init?.headers as Record<string, string>;
+    expect(headers.Cookie).toBeUndefined();
+    expect(headers["X-Bili-Cookie"]).toBeUndefined();
+    expect(headers.Referer).toBe("https://www.bilibili.com/");
+  });
+
+  it("falls back to the original image when the rendered variant fails", async () => {
+    const { fetch: upstream, calls } = routedFetch([
+      {
+        match: (url) => url.startsWith("https://i0.hdslb.com/"),
+        handle: (url) =>
+          url.includes("@672w_378h_1c.webp")
+            ? new Response("nope", { status: 404 })
+            : new Response(coverBytes, { headers: { "content-type": "image/jpeg" } }),
+      },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const src = encodeURIComponent("https://i0.hdslb.com/bfs/archive/cover.jpg");
+    const res = await app.request(`/api/bili/cover?src=${src}`);
+    expect(res.status).toBe(200);
+    expect(calls.some((c) => c.url.includes("@672w_378h_1c.webp"))).toBe(true);
+    expect(calls.some((c) => !c.url.includes("@672w_378h_1c.webp"))).toBe(true);
+  });
+
+  it("rejects missing, malformed and non-whitelisted src", async () => {
+    const app = createApiApp({ fetchUpstream: routedFetch([]).fetch });
+    expect((await app.request("/api/bili/cover")).status).toBe(400);
+    expect((await app.request(`/api/bili/cover?src=${encodeURIComponent("notaurl")}`)).status).toBe(400);
+    const evil = encodeURIComponent("https://evil.com/a.jpg");
+    expect((await app.request(`/api/bili/cover?src=${evil}`)).status).toBe(400);
+    const lookalike = encodeURIComponent("https://hdslb.com.evil.com/a.jpg");
+    expect((await app.request(`/api/bili/cover?src=${lookalike}`)).status).toBe(400);
+  });
+
+  it("rejects non-image responses and oversized payloads", async () => {
+    const { fetch: upstream } = routedFetch([
+      { match: (url) => url.includes("/html"), handle: () => new Response("<html/>", { headers: { "content-type": "text/html" } }) },
+      {
+        match: (url) => url.includes("/huge"),
+        handle: () =>
+          new Response("x", {
+            headers: { "content-type": "image/jpeg", "content-length": String(9 * 1024 * 1024) },
+          }),
+      },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const html = encodeURIComponent("https://i0.hdslb.com/bfs/archive/html");
+    expect((await app.request(`/api/bili/cover?src=${html}`)).status).toBe(502);
+    const huge = encodeURIComponent("https://i0.hdslb.com/bfs/archive/huge.jpg");
+    expect((await app.request(`/api/bili/cover?src=${huge}`)).status).toBe(502);
+  });
+
+  it("maps upstream failures to 502", async () => {
+    const { fetch: upstream } = routedFetch([
+      { match: (url) => url.startsWith("https://i0.hdslb.com/"), handle: () => new Response("boom", { status: 500 }) },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const src = encodeURIComponent("https://i0.hdslb.com/bfs/archive/cover.jpg");
+    const res = await app.request(`/api/bili/cover?src=${src}`);
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as { error: string }).error).toBe("upstream_unavailable");
   });
 });
 

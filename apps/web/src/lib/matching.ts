@@ -32,6 +32,7 @@ interface RawTrack {
   sourceIndex: number;
   sourceLabel: string;
   sourceUrl: string;
+  coverPic: string;
   corpus: Corpus[];
 }
 
@@ -87,6 +88,7 @@ function rawTracksOf(sources: BiliSource[]): RawTrack[] {
         sourceIndex,
         sourceLabel: source.label,
         sourceUrl: source.url,
+        coverPic: resolve.pic,
         // 分P标题自身已足够具体；描述通常罗列整场歌单，混入会按长度压过 part 权重，
         // 造成各分P互相串词。仅当分P标题为空时回退到视频标题+描述。
         corpus: part.length > 0 ? [{ text: part, weight: PART_WEIGHT }] : [descriptionCorpus],
@@ -147,6 +149,7 @@ export function buildQueue(eventId: string, sources: BiliSource[], setlist: Setl
       sourceIndex: raw.sourceIndex,
       sourceLabel: raw.sourceLabel,
       sourceUrl: raw.sourceUrl,
+      coverPic: raw.coverPic,
       setlistMatch,
     } satisfies Track;
   });

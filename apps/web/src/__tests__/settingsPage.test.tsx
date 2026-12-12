@@ -1,9 +1,18 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CACHE_CAP_BYTES, audioCacheKey } from "../lib/audioCache";
 import { db, DEFAULT_SETTINGS } from "../lib/db";
 import { SettingsPage } from "../routes/SettingsPage";
+
+function renderSettings() {
+  return render(
+    <MemoryRouter>
+      <SettingsPage />
+    </MemoryRouter>,
+  );
+}
 
 beforeEach(async () => {
   await db.settings.clear();
@@ -13,7 +22,7 @@ beforeEach(async () => {
 describe("SettingsPage 歌词与隐私", () => {
   it("rejects cookies without SESSDATA and saves valid ones with a masked tail", async () => {
     const user = userEvent.setup();
-    render(<SettingsPage />);
+    renderSettings();
     const input = screen.getByLabelText("B站 Cookie");
     await user.type(input, "foo=bar");
     await user.click(screen.getByRole("button", { name: "保存 Cookie" }));
@@ -30,7 +39,7 @@ describe("SettingsPage 歌词与隐私", () => {
   it("clears the saved cookie", async () => {
     await db.settings.put({ ...DEFAULT_SETTINGS, biliCookie: "SESSDATA=zzzz9999" });
     const user = userEvent.setup();
-    render(<SettingsPage />);
+    renderSettings();
     expect(await screen.findByText(/已保存（尾号 9999）/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "清除" }));
     expect(await screen.findByText("未配置 Cookie")).toBeInTheDocument();
@@ -39,13 +48,13 @@ describe("SettingsPage 歌词与隐私", () => {
 
   it("persists the wake lock toggle", async () => {
     const user = userEvent.setup();
-    render(<SettingsPage />);
+    renderSettings();
     await user.click(screen.getByRole("switch", { name: /歌词页保持屏幕常亮/ }));
     await vi.waitFor(async () => expect((await db.settings.get(1))?.wakeLock).toBe(true));
   });
 
   it("keeps the cookie input and switches at the 44px touch target", () => {
-    render(<SettingsPage />);
+    renderSettings();
     expect(screen.getByLabelText("B站 Cookie").className).toContain("min-h-11");
     expect(screen.getByRole("switch", { name: /歌词页保持屏幕常亮/ }).className).toContain("h-11");
     expect(screen.getByRole("switch", { name: /仅在 Wi-Fi 下自动缓存/ }).className).toContain("h-11");
@@ -59,11 +68,26 @@ describe("SettingsPage 存储与离线", () => {
       { key: audioCacheKey("BV1", "2"), bvid: "BV1", cid: "2", title: "b", eventId: "evt-1", bytes: 20, cachedAt: 2 },
     ]);
     const user = userEvent.setup();
-    render(<SettingsPage />);
+    renderSettings();
     expect(await screen.findByText(/已缓存 2 首/)).toBeInTheDocument();
     expect(screen.getByText("2 首 · 30 B")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "删除该场缓存" }));
     await vi.waitFor(async () => expect(await db.audioCache.count()).toBe(0));
+  });
+
+  it("links each cached event to its detail page", async () => {
+    await db.audioCache.put({
+      key: audioCacheKey("BV1", "1"),
+      bvid: "BV1",
+      cid: "1",
+      title: "a",
+      eventId: "evt-1",
+      bytes: 10,
+      cachedAt: 1,
+    });
+    renderSettings();
+    const link = await screen.findByRole("link", { name: /1 首 · 10 B/ });
+    expect(link).toHaveAttribute("href", "/events/evt-1");
   });
 
   it("warns above the 1 GB soft cap and cleans the oldest tracks", async () => {
@@ -77,7 +101,7 @@ describe("SettingsPage 存储与离线", () => {
       cachedAt: 1,
     });
     const user = userEvent.setup();
-    render(<SettingsPage />);
+    renderSettings();
     expect(await screen.findByText(/超过 1 GB 软上限/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "一键清理最久未听" }));
     await vi.waitFor(async () => expect(await db.audioCache.count()).toBe(0));
@@ -87,7 +111,7 @@ describe("SettingsPage 存储与离线", () => {
 
   it("persists the Wi-Fi auto-cache toggle", async () => {
     const user = userEvent.setup();
-    render(<SettingsPage />);
+    renderSettings();
     await user.click(screen.getByRole("switch", { name: /仅在 Wi-Fi 下自动缓存/ }));
     await vi.waitFor(async () => expect((await db.settings.get(1))?.autoCacheOnWifi).toBe(false));
   });
@@ -97,7 +121,7 @@ describe("外观主题", () => {
   it("切换深色写入 settings 并应用 data-theme，切回跟随系统移除属性", async () => {
     await db.settings.clear();
     await db.settings.put({ ...DEFAULT_SETTINGS });
-    render(<SettingsPage />);
+    renderSettings();
     const dark = await screen.findByRole("radio", { name: "深色" });
     fireEvent.click(dark);
     await waitFor(async () => {
@@ -118,7 +142,7 @@ describe("外观主题", () => {
   it("radiogroup 采用 roving tabindex，方向键循环、Home/End 聚焦并选中", async () => {
     await db.settings.clear();
     await db.settings.put({ ...DEFAULT_SETTINGS });
-    render(<SettingsPage />);
+    renderSettings();
     const group = screen.getByRole("radiogroup", { name: "主题" });
     const system = await screen.findByRole("radio", { name: "跟随系统" });
     const light = screen.getByRole("radio", { name: "浅色" });
@@ -164,13 +188,13 @@ describe("外观主题", () => {
 });
 
 it("groups settings into the five inset sections", async () => {
-  render(<SettingsPage />);
+  renderSettings();
   for (const name of ["外观", "资料库", "歌词与隐私", "存储与离线", "关于"]) {
     expect(await screen.findByRole("heading", { name })).toBeInTheDocument();
   }
 });
 
 it("shows the app version and commit in the about section", async () => {
-  render(<SettingsPage />);
+  renderSettings();
   expect(await screen.findByText(new RegExp(`版本 v${__APP_VERSION__.replace(/\./g, "\\.")} · 提交 ${__COMMIT_SHA__}`))).toBeInTheDocument();
 });

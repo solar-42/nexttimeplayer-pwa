@@ -63,7 +63,7 @@ RELAY_KEY=devkey pnpm --filter @nexttimeplayer/relay start
 
 ## M2 验收清单（人工冒烟，真实网络）
 
-- [ ] 打开含 B站 链接的演出详情，点「播放整场」：队列按歌单顺序生成并从第一首开始播放
+- [ ] 打开含 B站 链接的演出详情，点「播放现场音频」：队列按歌单顺序生成并从第一首开始播放
 - [ ] 多链接/多分P 演出：整场连续播放，曲目自动切换
 - [ ] 拖动播放页进度条：拖动后继续播放（Network 面板可见 206 响应）
 - [ ] 锁屏/控制中心：播放、暂停、上下一首、拖动进度生效（Android Chrome 与 iOS Safari 各验证一次）
@@ -89,7 +89,7 @@ RELAY_KEY=devkey pnpm --filter @nexttimeplayer/relay start
 1. 首次访问 DevTools → Application → Service Workers 显示 activated；断网刷新仍能打开首页（导航回退 `index.html`）。
 2. 事件详情页「曲目与缓存」→ 缓存一首 → Application → Cache Storage 出现 `audio-v1`，键为 `https://offline.local/audio/{bvid}/{cid}`。
 3. 播放该曲：Network 面板可见 `offline.local/audio/...` 请求，状态 206 且带 `Content-Range`。
-4. 断网播放已缓存曲目 → 正常出声；未缓存曲目在详情页灰化并显示「需联网」，首页无数据时提示「需要联网完成资料同步」；关闭标签后飞行模式重开 → 详情页「播放整场」可直接播放已缓存曲目。
+4. 断网播放已缓存曲目 → 正常出声；未缓存曲目在详情页灰化并显示「需联网」，首页无数据时提示「需要联网完成资料同步」；关闭标签后飞行模式重开 → 详情页「播放现场音频」可直接播放已缓存曲目。
 5. 设置页「存储与离线」：显示已缓存首数/字节与浏览器可用空间 estimate；「删除该场缓存」后明细消失；构造超过 1 GB 缓存后出现软上限提示，「一键清理最久未听」按 `cachedAt` 最旧优先删除。
 6. 重新 build 部署后刷新页面 → 顶栏出现「有新版本，点击刷新」；点击后新 SW `skipWaiting` 并自动刷新。
 
@@ -113,7 +113,7 @@ RELAY_KEY=devkey pnpm --filter @nexttimeplayer/relay start
 - [ ] 断网出现顶部「离线模式」条，恢复网络后消失；已缓存演出可离线播放。
 - [ ] 首次加载与直达详情页时显示骨架屏，不再闪「没有符合条件的演出 / 未找到该演出」。
 - [ ] 弱网播放时显示缓冲环（「缓冲中…」）。
-- [ ] 纯键盘可完成：跳过导航 → 搜索 → 打开演出 → 播放整场；焦点环全程可见。
+- [ ] 纯键盘可完成：跳过导航 → 搜索 → 打开演出 → 播放现场音频；焦点环全程可见。
 - [ ] 线上响应头含 CSP；Turnstile、B站播放、字幕与贡献提交在 CSP 下均正常。
 
 ## 部署（Cloudflare Pages）
@@ -211,7 +211,7 @@ RELAY_KEY=devkey pnpm --filter @nexttimeplayer/relay start
 
 ### 9. B站 家用中转（生产必需）
 
-> 2026-12-12 实测：B站 风控按出口 IP 封禁 Cloudflare Workers——`api.bilibili.com`、`app.bilibili.com`、`api.live.bilibili.com` 均返回 HTTP 412 / `{"code":-412,"message":"request was banned"}`，更换 UA/Referer/游客 Cookie 无效；浏览器直连又因 B站 API 无 CORS（带 `Origin` 直接 403）不可行。因此「播放整场 / 歌词」的元数据请求须经住宅网络出口中转；音频字节仍由 Cloudflare 直连 B站 CDN 拉流（该 CDN 对 Workers 可达），不经中转。
+> 2026-12-12 实测：B站 风控按出口 IP 封禁 Cloudflare Workers——`api.bilibili.com`、`app.bilibili.com`、`api.live.bilibili.com` 均返回 HTTP 412 / `{"code":-412,"message":"request was banned"}`，更换 UA/Referer/游客 Cookie 无效；浏览器直连又因 B站 API 无 CORS（带 `Origin` 直接 403）不可行。因此「播放现场音频 / 歌词」的元数据请求须经住宅网络出口中转；音频字节仍由 Cloudflare 直连 B站 CDN 拉流（该 CDN 对 Workers 可达），不经中转。
 
 `apps/relay` 为零依赖 Node 服务（需 Node ≥ 22），仅转发白名单主机（`api.bilibili.com`、`b23.tv`、`www.bilibili.com`、`*.hdslb.com`），手动逐跳校验重定向，用户 Cookie 只发往 `api.bilibili.com`，不写任何请求日志。
 
