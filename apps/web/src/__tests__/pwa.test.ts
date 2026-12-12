@@ -15,12 +15,12 @@ function makeWorker() {
   return { worker, install };
 }
 
-function makeHarness() {
+function makeHarness(preExistingWaiting: ServiceWorkerLike | null = null) {
   const updateFoundListeners: Array<() => void> = [];
   const controllerChangeListeners: Array<() => void> = [];
   const { worker, install } = makeWorker();
   const registration: RegistrationLike = {
-    waiting: null,
+    waiting: preExistingWaiting,
     installing: worker,
     addEventListener: (_type, listener) => updateFoundListeners.push(listener),
   };
@@ -69,6 +69,48 @@ describe("setupServiceWorker", () => {
     const handle = setupServiceWorker({ container: null, onUpdateReady: vi.fn() });
     expect(() => handle.applyUpdate()).not.toThrow();
     expect(() => handle.dispose()).not.toThrow();
+  });
+
+  it("reloads immediately when applyUpdate finds no waiting worker", async () => {
+    const harness = makeHarness();
+    const reload = vi.fn();
+    const handle = setupServiceWorker({ container: harness.container, onUpdateReady: vi.fn(), reload });
+    await vi.waitFor(() => expect(harness.updateFoundWatchers()).toBe(1));
+    handle.applyUpdate();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads on controllerchange after applyUpdate even when the page started uncontrolled", async () => {
+    const waitingWorker = makeWorker().worker;
+    const harness = makeHarness(waitingWorker);
+    (harness.container as { controller: unknown | null }).controller = null;
+    const reload = vi.fn();
+    const handle = setupServiceWorker({ container: harness.container, onUpdateReady: vi.fn(), reload });
+    await vi.waitFor(() => expect(harness.updateFoundWatchers()).toBe(1));
+    handle.applyUpdate();
+    expect(waitingWorker.postMessage).toHaveBeenCalledWith("SKIP_WAITING");
+    expect(reload).not.toHaveBeenCalled();
+    harness.fireControllerChange();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to reloading when skipWaiting never activates the new worker", async () => {
+    vi.useFakeTimers();
+    try {
+      const harness = makeHarness();
+      const reload = vi.fn();
+      const handle = setupServiceWorker({ container: harness.container, onUpdateReady: vi.fn(), reload });
+      await vi.advanceTimersByTimeAsync(0);
+      harness.fireUpdateFound();
+      harness.install();
+      handle.applyUpdate();
+      expect(harness.worker.postMessage).toHaveBeenCalledWith("SKIP_WAITING");
+      expect(reload).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not reload when the service worker first claims the page", async () => {

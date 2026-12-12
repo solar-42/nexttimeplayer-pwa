@@ -514,3 +514,85 @@ describe("playerStore 离线缓存", () => {
     }
   });
 });
+
+const IPHONE_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+
+function withUserAgent(ua: string): () => void {
+  Object.defineProperty(navigator, "userAgent", { configurable: true, value: ua });
+  return () => {
+    Reflect.deleteProperty(navigator, "userAgent");
+  };
+}
+
+function cachedMeta(cid: string): {
+  key: string;
+  bvid: string;
+  cid: string;
+  title: string;
+  eventId: string;
+  bytes: number;
+  cachedAt: number;
+} {
+  return {
+    key: audioCacheKey("BV1Md4y1T7VW", cid),
+    bvid: "BV1Md4y1T7VW",
+    cid,
+    title: "秋酿",
+    eventId: event.id,
+    bytes: 100,
+    cachedAt: 1,
+  };
+}
+
+describe("playerStore WebKit 预取", () => {
+  it("prefills the whole track into cache before loading it on WebKit", async () => {
+    const restore = withUserAgent(IPHONE_UA);
+    try {
+      vi.mocked(getCachedMeta).mockResolvedValueOnce(undefined).mockResolvedValueOnce(cachedMeta("222"));
+      await usePlayerStore.getState().playEvent(event, 0);
+      await vi.waitFor(() =>
+        expect(getPlayerAudio().src).toContain("https://offline.local/audio/BV1Md4y1T7VW/222"),
+      );
+      expect(vi.mocked(cacheTrack)).toHaveBeenCalledWith(
+        expect.objectContaining({ bvid: "BV1Md4y1T7VW", cid: "222" }),
+        expect.objectContaining({ signal: expect.anything() }),
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  it("falls back to the online stream when the prefetch fails", async () => {
+    const restore = withUserAgent(IPHONE_UA);
+    try {
+      vi.mocked(cacheTrack).mockRejectedValueOnce(new Error("prefetch -> offline"));
+      vi.mocked(getCachedMeta).mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);
+      await usePlayerStore.getState().playEvent(event, 0);
+      await vi.waitFor(() => expect(getPlayerAudio().src).toContain("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=222"));
+    } finally {
+      restore();
+    }
+  });
+
+  it("retries through the online stream when a cached entry is missing at play time", async () => {
+    const restore = withUserAgent(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+    );
+    try {
+      // 元数据在、Cache Storage 条目被系统回收：offline.local 播放报错后应改走在线流
+      vi.mocked(getCachedMeta).mockResolvedValue(cachedMeta("222"));
+      await usePlayerStore.getState().playEvent(event, 0);
+      await vi.waitFor(() =>
+        expect(getPlayerAudio().src).toContain("https://offline.local/audio/BV1Md4y1T7VW/222"),
+      );
+      getPlayerAudio().dispatchEvent(new Event("error"));
+      await vi.waitFor(() => expect(getPlayerAudio().src).toContain("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=222"));
+      // 预取不应因回退而触发（缓存元数据仍存在）
+      expect(vi.mocked(cacheTrack)).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(getCachedMeta).mockResolvedValue(undefined);
+      restore();
+    }
+  });
+});

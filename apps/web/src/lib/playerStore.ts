@@ -1,5 +1,7 @@
 import { trackKeyOf, type EventRecord, type Track } from "@nexttimeplayer/shared";
 import { create } from "zustand";
+import { isWebKitLike } from "../sw/stream";
+import { timeoutSignal } from "./abort";
 import { audioCacheKey, cacheTrack, getCachedMeta, listCached } from "./audioCache";
 import { biliApi, isBilibiliUrl } from "./bili";
 import { coverDataUrl } from "./cover";
@@ -178,6 +180,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   retry() {
     if (get().currentIndex < 0) return;
     retried = false;
+    streamFallback = false;
     set({ error: null });
     void loadCurrent();
   },
@@ -196,6 +199,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     lastTrackKey = null;
     lastEventRequest = null;
     retried = false;
+    streamFallback = false;
     loadToken += 1;
     audio.pause();
     audio.removeAttribute("src");
@@ -227,7 +231,7 @@ export function getPlayerAudio(): HTMLAudioElement {
 const FALLBACK_HINT = "部分网络或地区可能无法访问，去 B站 看原视频";
 
 // 导出仅供测试缩短 15s 时序
-export const PLAYER_TIMINGS = { watchdogMs: 15_000, autoCacheMs: 10_000 };
+export const PLAYER_TIMINGS = { watchdogMs: 15_000, autoCacheMs: 10_000, prefetchMs: 120_000 };
 
 let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
 let loadToken = 0;
@@ -235,6 +239,10 @@ let retried = false;
 let lastTrackKey: string | null = null;
 let lastEventRequest: EventRecord | null = null;
 let autoCacheTimer: ReturnType<typeof setTimeout> | null = null;
+// 缓存条目被系统回收时换在线地址重试，仅对当前曲目生效
+let streamFallback = false;
+
+const OFFLINE_ORIGIN = "https://offline.local/";
 
 function clearWatchdog(): void {
   if (watchdogTimer !== null) {
@@ -349,6 +357,24 @@ function updateMediaSession(track: Track, eventTitle: string): void {
   }
 }
 
+function isWebKitMedia(): boolean {
+  return typeof navigator !== "undefined" && isWebKitLike(navigator.userAgent);
+}
+
+// WebKit 媒体加载器要么逐段拉流、要么抱住一个慢响应，中途无法把 200 变成可播；
+// 页面侧先整段写入缓存再设 src，能看到真实下载进度，也不依赖 SW 长时间占住媒体请求，
+// 移动网络下比「SW 等 15s 再回退透传」可靠
+async function prefillTrack(track: Track): Promise<void> {
+  try {
+    await cacheTrack(
+      { bvid: track.bvid, cid: track.cid, title: track.title, eventId: track.eventId },
+      { signal: timeoutSignal(PLAYER_TIMINGS.prefetchMs) },
+    );
+  } catch {
+    // 预取失败照旧回退在线拉流，交给看门狗与 SW 兜底
+  }
+}
+
 async function loadCurrent(): Promise<void> {
   const state = usePlayerStore.getState();
   const track = state.queue[state.currentIndex];
@@ -356,24 +382,33 @@ async function loadCurrent(): Promise<void> {
   if (track.trackKey !== lastTrackKey) {
     lastTrackKey = track.trackKey;
     retried = false;
+    streamFallback = false;
   }
   const token = ++loadToken;
+  // 预取期间可能持续数十秒，旧曲目不应继续出声
+  audio.pause();
   usePlayerStore.setState({ loading: true, error: null, position: 0, buffered: 0, duration: track.durationSeconds });
   updateMediaSession(track, state.eventTitle);
   const settings = await getSettings().catch(() => null);
   if (token !== loadToken) return;
-  const cached = await getCachedMeta(track.bvid, track.cid).catch(() => undefined);
+  let cached = await getCachedMeta(track.bvid, track.cid).catch(() => undefined);
   if (token !== loadToken) return;
+  if (cached === undefined && isWebKitMedia()) {
+    await prefillTrack(track);
+    if (token !== loadToken) return;
+    cached = await getCachedMeta(track.bvid, track.cid).catch(() => undefined);
+    if (token !== loadToken) return;
+  }
   const quality = settings?.audioQuality ?? "high";
-  audio.src =
-    cached !== undefined
-      ? audioCacheKey(track.bvid, track.cid)
-      : biliApi.streamUrl(track.bvid, track.cid, quality);
+  const useCache = cached !== undefined && !streamFallback;
+  audio.src = useCache
+    ? audioCacheKey(track.bvid, track.cid)
+    : biliApi.streamUrl(track.bvid, track.cid, quality);
   audio.load();
   // 看门狗必须在 await play() 之前武装：流卡住时 play() 的 promise 可能永不结算，
   // 若在其后武装则看门狗永不触发，用户将一直停留在 loading
   armWatchdog(token);
-  if (cached === undefined) scheduleAutoCache(track, settings);
+  if (!useCache) scheduleAutoCache(track, settings);
   try {
     await audio.play();
   } catch (err) {
@@ -410,6 +445,14 @@ audio.addEventListener("pause", () => {
 });
 audio.addEventListener("error", () => {
   if (usePlayerStore.getState().currentIndex < 0) return;
+  const src = audio.currentSrc || audio.src;
+  if (!retried && src.startsWith(OFFLINE_ORIGIN)) {
+    // 元数据还在但缓存条目可能已被系统回收（Safari 按存储压力清 Cache Storage）：换在线地址重试
+    retried = true;
+    streamFallback = true;
+    void loadCurrent();
+    return;
+  }
   if (!retried) {
     retried = true;
     void loadCurrent();

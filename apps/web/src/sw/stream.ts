@@ -1,10 +1,12 @@
+import { timeoutSignal } from "../lib/abort";
 import { parseRangeHeader } from "./range";
 
 // Safari/WebKit 逐段拉流时每段都付一次中转首字节；把整段缓存到本地后，
 // 后续分段请求全部由 Cache Storage 即时应答，不再触发上游请求。
 export const FILL_MAX_BYTES = 32 * 1024 * 1024;
 export const FILL_RETRY_MS = 60_000;
-export const FILL_WAIT_MS = 15_000;
+// 移动网络整段下载可能远超 15s；页面侧预取失败后的兜底等待放宽，避免过早回退到 WebKit 播不了的透传
+export const FILL_WAIT_MS = 45_000;
 const FILL_TIMEOUT_MS = 90_000;
 
 export interface StreamParams {
@@ -110,7 +112,7 @@ export class AudioFillController {
   }
 
   private async run(key: string, streamUrl: string): Promise<void> {
-    const res = await this.fetchImpl(streamUrl, { signal: AbortSignal.timeout(FILL_TIMEOUT_MS) });
+    const res = await this.fetchImpl(streamUrl, { signal: timeoutSignal(FILL_TIMEOUT_MS) });
     if (!res.ok || res.body === null) {
       await res.body?.cancel().catch(() => undefined);
       throw new Error(`fill -> HTTP ${res.status}`);

@@ -47,26 +47,26 @@ async function runCache(track: CacheableTrack, key: string, options: CacheTrackO
   // 否则 NaN/Infinity 会污染容量预算并让 LRU 清空全部缓存
   const parsed = totalHeader === null ? null : Number(totalHeader);
   const totalBytes = parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-  const cache = await caches.open(AUDIO_CACHE_NAME);
-  const putDone = cache.put(key, res.clone());
+  // 先完整读入内存再写入缓存：iOS Safari 对 clone 流式响应的 tee 行为不可靠，
+  // 分块缓存会偶发空写；单曲几 MB 内存开销可接受，换写入的确定性
+  const chunks: Uint8Array[] = [];
   let received = 0;
   const reader = res.body.getReader();
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    chunks.push(chunk.value);
+    received += chunk.value.byteLength;
+    options.onProgress?.(received, totalBytes);
+  }
+  if (received === 0) throw new Error("empty_audio_body");
+  const type = res.headers.get("content-type") ?? "application/octet-stream";
+  const cache = await caches.open(AUDIO_CACHE_NAME);
   try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      received += chunk.value.byteLength;
-      options.onProgress?.(received, totalBytes);
-    }
-    await putDone;
+    await cache.put(key, new Response(new Blob(chunks, { type }), { headers: { "content-type": type } }));
   } catch (err) {
-    await putDone.catch(() => undefined);
     await cache.delete(key).catch(() => undefined);
     throw err;
-  }
-  if (received === 0) {
-    await cache.delete(key).catch(() => undefined);
-    throw new Error("empty_audio_body");
   }
   const meta: AudioCacheMeta = {
     key,
@@ -74,7 +74,7 @@ async function runCache(track: CacheableTrack, key: string, options: CacheTrackO
     cid: track.cid,
     title: track.title,
     eventId: track.eventId,
-    bytes: totalBytes ?? received,
+    bytes: received,
     cachedAt: Date.now(),
   };
   await db.audioCache.put(meta);

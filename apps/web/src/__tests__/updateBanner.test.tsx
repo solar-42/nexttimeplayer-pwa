@@ -21,4 +21,18 @@ describe("UpdateBanner", () => {
     await userEvent.click(screen.getByRole("button", { name: "点击刷新" }));
     expect(applyUpdate).toHaveBeenCalledTimes(1);
   });
+
+  it("dismisses the banner without applying the update", async () => {
+    let trigger: () => void = () => undefined;
+    const applyUpdate = vi.fn();
+    vi.mocked(setupServiceWorker).mockImplementation((options) => {
+      trigger = options.onUpdateReady;
+      return { applyUpdate, dispose: vi.fn() };
+    });
+    render(<UpdateBanner />);
+    act(() => trigger());
+    await userEvent.click(await screen.findByRole("button", { name: "关闭更新提示" }));
+    expect(screen.queryByText(/有新版本/)).toBeNull();
+    expect(applyUpdate).not.toHaveBeenCalled();
+  });
 });
