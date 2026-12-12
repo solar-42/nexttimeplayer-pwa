@@ -8,14 +8,14 @@
 
 ## 状态
 
-M1 数据层已合入 main；M2 播放层、M3 歌词层、M4 离线/PWA 层、M5 贡献层与 M6 打磨已完成，真机冒烟进行中（匿名贡献通道已通过，见 M5 冒烟备注）。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
+M1 数据层已合入 main；M2 播放层、M3 歌词层、M4 离线/PWA 层、M5 贡献层与 M6 打磨已完成，真机冒烟进行中（M1 已于 2026-12-13 完成线上复核，M5 匿名贡献通道已通过，其余见各清单状态）。完整设计规范见 [docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md](docs/superpowers/specs/2026-12-10-nexttimeplayer-design.md)。
 
 - ✅ M3 歌词层：Cookie 设置、字幕轨、歌词视图、降级（2026-12-10）
 - ✅ M4 离线层：Service Worker 外壳与音频缓存、存储治理、PWA 更新提示（2026-12-11）
 - ✅ M5 贡献层：双通道路径（GitHub 署名 / 无账号 Worker 代提交）、详情页贡献面板、我的贡献（2026-12-11）
 - ✅ M6 打磨：双主题三态、无障碍（跳转链接/焦点环/地标/减弱动效）、离线横幅、骨架屏与缓冲环、安装引导与 PNG 图标、CSP 与部署文档（2026-12-11）
 - ✅ 部署与配置：<https://live.solar42.cc>（Cloudflare Pages + 自定义域）；GitHub Actions 自动部署（`ci` 通过后自动上线）；GitHub App / Turnstile / OAuth 变量已配置，匿名贡献通道真机验证通过（2026-12-11）
-- ⚠️ B站 提取播放/歌词依赖《9. B站 家用中转》：B站 风控对 Cloudflare 出口返回 HTTP 412 / `{"code":-412}`（2026-12-12 实测，UA/Referer/游客 Cookie 均无效），中转未配置时线上该功能不可用；音频字节仍由 Cloudflare 拉流，不经中转
+- ✅ B站 提取播放/歌词：《9. B站 家用中转》已配置完成（2026-12-13 复核，线上 `resolve` 返回视频 JSON，音频与歌词正常）。历史背景：B站 风控对 Cloudflare 出口返回 HTTP 412 / `{"code":-412}`（2026-12-12 实测，UA/Referer/游客 Cookie 均无效），故元数据请求须经住宅出口中转；音频字节仍由 Cloudflare 直连 B站 CDN 拉流，不经中转
 
 ## 架构概览
 
@@ -24,7 +24,7 @@ M1 数据层已合入 main；M2 播放层、M3 歌词层、M4 离线/PWA 层、M
 - `apps/relay` — 家用中转（零依赖 Node）：从住宅网络转发 B站 白名单主机请求，绕开 B站 对 Cloudflare 出口的封禁
 - `packages/sync` — 资料库同步引擎（快照/增量校验，fddm 发布协议 v3）
 - `packages/shared` — zod schema 与共享类型
-- `tests/e2e` — Playwright 端到端测试
+- `tests/e2e` — Playwright 端到端测试（规划中，目前仅有说明文档）
 
 ## 资料与许可
 
@@ -54,12 +54,15 @@ RELAY_KEY=devkey pnpm --filter @nexttimeplayer/relay start
 
 ## M1 验收清单
 
-- [ ] 首次打开：同步栏从「未同步」变为「资料库 r5」，首页出现最近演出
-- [ ] 搜索「云烟成雨」「长春」「GIGO」均命中目标演出
-- [ ] 时间轴按年份分组；筛选城市/类型/仅有 B站 视频生效
-- [ ] 详情页展示歌单分组、场次信息与视频外链
-- [ ] 设置页显示版本 r5 与上次同步时间；「检查更新」手动触发成功
-- [ ] 断网且页面已打开时：列表/详情仍可浏览与操作（数据来自 IndexedDB；离线刷新依赖 Service Worker，属 M4）
+> 冒烟状态（2026-12-13 线上复核）：`[x]` 表示已有线上实测或真机证据；未勾选项多数已有 vitest 覆盖，但尚未按本节流程人工复测。剩余真机重点：锁屏与控制中心、真机离线音频、Lighthouse 安装审计、署名通道 PR→合并→发布闭环。
+
+- [x] 首次打开：同步栏从「未同步」变为「资料库 rN」，首页出现最近演出（实测 r6、最近演出 6 条）
+- [x] 搜索「云烟成雨」「长春」「GIGO」均命中目标演出（实测结果数 20 / 5 / 16，无空态）
+- [x] 时间轴按年份分组；筛选控件齐全，城市筛选实测生效（596→1；类型与「仅有 B站 视频」未逐项验证）
+- [x] 详情页展示歌单分组、场次信息与视频外链（实测日期/城市/场馆/歌单/B站 外链齐全）
+- [x] 设置页显示版本 rN 与上次同步时间（实测 r6、2026/12/13 00:04）
+- [x] 「检查更新」手动触发成功（实测点击后发起 `/api/catalog/latest` 200；已是最新时无额外提示）
+- [x] 断网且页面已打开时：列表/详情仍可浏览（实测断网刷新首页 6 条、详情页可读并显示离线条；离线操作未逐项验证；离线刷新依赖 Service Worker，属 M4）
 
 ## M2 验收清单（人工冒烟，真实网络）
 
@@ -71,50 +74,59 @@ RELAY_KEY=devkey pnpm --filter @nexttimeplayer/relay start
 - [ ] 刷新页面：播放队列恢复显示（MiniPlayer），但不自动续播
 - [ ] 手机浏览：MiniPlayer 不遮挡页面底部内容
 
+> 自动化覆盖（未真机复测）：队列生成/多分P 切歌/看门狗降级/队列恢复/MiniPlayer 布局均有 vitest 用例；锁屏与控制中心、真实网络下的 206 拖动仍需真机验证。
+
 ### M3 歌词冒烟（真实网络）
 
-- [ ] 设置页保存含 SESSDATA 的真实 Cookie → 播放多P视频 → 歌词出现并随播放高亮，点击行跳转
+- [x] 设置页保存含 SESSDATA 的真实 Cookie → 播放多P视频 → 歌词出现并随播放高亮，点击行跳转（2026-12-13 用户确认线上音频与歌词正常；高亮/点击行跳转未单独复核）
 - [ ] 字幕轨选择记忆：改选其他字幕轨后重进同一曲目，默认仍为该轨
 - [ ] 游客/清空 Cookie → 歌词区降级：分P列表 + 歌单摘要 + 轻提示「未获取到字幕」
 - [ ] Cookie 失效时提示「可能需要重新登录 B站 或该视频无字幕」
 - [ ] 「刷新字幕」强刷生效；DevTools → IndexedDB → lyricsCache 有缓存行
 - [ ] 断网重进已缓存曲目：歌词从缓存显示（标注「歌词（缓存）」）
 - [ ] 设置页开启屏幕常亮后，/player 播放期间屏幕不熄灭
-- 备注：`/api/bili/subtitles` 若 502，多为 WBI 风控/登录态问题（风险表 §14），换视频或稍后重试验证；线上还依赖《9. B站 家用中转》已配置，否则所有 B站 元数据请求直接 502（B站 封 Cloudflare 出口）。
+- 备注：`/api/bili/subtitles` 若 502，多为 WBI 风控/登录态问题（风险表 §14），换视频或稍后重试验证；线上家用中转已按第 9 节配置（2026-12-13 复核 `resolve` 正常），若仍 502 先检查中转 `/__health` 与 tunnel。
 
 ## M4 离线与 PWA 冒烟
 
 `pnpm --filter web build && pnpm --filter web preview` 后（SW 只在构建产物生效，dev 下注册失败会被静默忽略）：
 
-1. 首次访问 DevTools → Application → Service Workers 显示 activated；断网刷新仍能打开首页（导航回退 `index.html`）。
-2. 事件详情页「曲目与缓存」→ 缓存一首 → Application → Cache Storage 出现 `audio-v1`，键为 `https://offline.local/audio/{bvid}/{cid}`。
-3. 播放该曲：Network 面板可见 `offline.local/audio/...` 请求，状态 206 且带 `Content-Range`。
-4. 断网播放已缓存曲目 → 正常出声；未缓存曲目在详情页灰化并显示「需联网」，首页无数据时提示「需要联网完成资料同步」；关闭标签后飞行模式重开 → 详情页「播放现场音频」可直接播放已缓存曲目。
-5. 设置页「存储与离线」：显示已缓存首数/字节与浏览器可用空间 estimate；「删除该场缓存」后明细消失；构造超过 1 GB 缓存后出现软上限提示，「一键清理最久未听」按 `cachedAt` 最旧优先删除。
-6. 重新 build 部署后刷新页面 → 顶栏出现「有新版本，点击刷新」；点击后新 SW `skipWaiting` 并自动刷新。
+- [x] 首次访问 DevTools → Application → Service Workers 显示 activated；断网刷新仍能打开首页（导航回退 `index.html`）。（2026-12-13 线上实测：SW ready + controller，断网刷新渲染首页外壳）
+- [ ] 事件详情页「曲目与缓存」→ 缓存一首 → Application → Cache Storage 出现 `audio-v1`，键为 `https://offline.local/audio/{bvid}/{cid}`。
+- [ ] 播放该曲：Network 面板可见 `offline.local/audio/...` 请求，状态 206 且带 `Content-Range`。
+- [ ] 断网播放已缓存曲目 → 正常出声；未缓存曲目在详情页灰化并显示「需联网」，首页无数据时提示「需要联网完成资料同步」；关闭标签后飞行模式重开 → 详情页「播放现场音频」可直接播放已缓存曲目。
+- [ ] 设置页「存储与离线」：显示已缓存首数/字节与浏览器可用空间 estimate；「删除该场缓存」后明细消失；构造超过 1 GB 缓存后出现软上限提示，「一键清理最久未听」按 `cachedAt` 最旧优先删除。
+- [ ] 重新 build 部署后刷新页面 → 顶栏出现「有新版本，点击刷新」；点击后新 SW `skipWaiting` 并自动刷新。
+
+> 2026-12-13 线上实测：SW 外壳与离线导航正常（首页/详情断网可打开）；缓存音频 Range、存储上限与清理、更新提示逻辑已有自动化用例，真机离线出声待复测。
 
 ## M5 贡献冒烟（真实网络）
 
 - [ ] 无账号通道：详情页修改城市 → 预览显示 diff → 勾选确认 → 提交成功出现 PR 链接；upstream 仓库出现标题 `资料修正：…` 的 PR，四段结构与「贡献者：…（未验证）」完整
 - [ ] 署名通道：Device Flow 登录后预览/提交 → PR 的 head 为用户 fork 分支；「我的贡献」出现该 PR；上游合并后点「刷新状态」→「已合并 · 等待发布」
 - [ ] 发布闭环：资料库同步到含该修订的版本后，我的贡献自动变为「已发布」
-- [ ] 视频补充：正常 B站 链接提交成功；b23.tv 短链被拒并提示先解析 BV 号
+- [x] 视频补充：正常 B站 链接提交成功（2026-12-11 无账号通道 PR #7 实证）
+- [x] 视频补充：b23.tv 短链被拒并提示先解析 BV 号（自动化用例覆盖）
 - [ ] 并发冲突：预览后直接在 GitHub 修改同一记录 → 提交提示「资料已更新，请刷新当前记录后重新编辑」
 - [ ] 重复贡献：同一演出已有进行中 PR 时出现行内二次确认
 - [ ] 离线：断网时贡献面板显示「需要联网完成贡献」且按钮禁用
 - [ ] 限流：短时间大量提交触发「提交过于频繁，请稍后再试」（KV 未绑定时跳过）
 
-> 2026-12-11 真机验证记录：无账号通道提交成功——upstream 出现 `app/nexttimeplayer-bot` 的 PR #7（标题 `视频补充：…`，分支 `bot/contribute/…`，验证后已关闭），实证 GitHub App（ID/私钥）与 Turnstile（site key + 服务端 secret）配置有效，`视频补充` 的正常 B站 链接提交已确认可用；b23.tv 短链拒绝与其余条目待后续冒烟。
+> 2026-12-11 真机验证记录：无账号通道提交成功——upstream 出现 `app/nexttimeplayer-bot` 的 PR #7（标题 `视频补充：…`，分支 `bot/contribute/…`，验证后已关闭），实证 GitHub App（ID/私钥）与 Turnstile（site key + 服务端 secret）配置有效，`视频补充` 的正常 B站 链接提交已确认可用；b23.tv 短链拒绝已由自动化用例覆盖（2026-12-13 复核）；署名通道、发布闭环与其余条目待冒烟。
+
+> 自动化覆盖（未真机）：409 并发冲突、重复贡献二次确认、离线禁用、KV 限流 429，用例见 `packages/shared/src/__tests__/contribution.test.ts`、`apps/web/src/__tests__/contributionSubmit.test.ts`、`apps/web/src/__tests__/contributionPanel.test.tsx`、`packages/api/src/__tests__/ghContribute.test.ts`。
 
 ## M6 验收清单（手动，桌面 + 真机各一轮）
 - [ ] Lighthouse（Chrome 隐身窗口、https 域名）PWA 可安装为绿色；Manifest 中 192/512 图标均成功加载。
 - [ ] 通过页面横幅或浏览器菜单安装为应用；安装完成后横幅不再出现。
 - [ ] 系统深浅色切换时跟随生效；设置 → 外观切换浅色/深色后刷新仍保持。
-- [ ] 断网出现顶部「离线模式」条，恢复网络后消失；已缓存演出可离线播放。
+- [x] 断网出现顶部「离线模式」条（2026-12-13 线上实测）
+- [x] 恢复网络后离线条消失（2026-12-13 线上实测）
+- [ ] 已缓存演出可离线播放
 - [ ] 首次加载与直达详情页时显示骨架屏，不再闪「没有符合条件的演出 / 未找到该演出」。
 - [ ] 弱网播放时显示缓冲环（「缓冲中…」）。
 - [ ] 纯键盘可完成：跳过导航 → 搜索 → 打开演出 → 播放现场音频；焦点环全程可见。
-- [ ] 线上响应头含 CSP；Turnstile、B站播放、字幕与贡献提交在 CSP 下均正常。
+- [x] 线上响应头含 CSP；Turnstile、B站播放、字幕与贡献提交在 CSP 下均正常。（2026-12-13 复核：CSP 头存在，PR #7 / 音频 / 歌词均已实测）
 
 ## 部署（Cloudflare Pages）
 
@@ -209,7 +221,9 @@ RELAY_KEY=devkey pnpm --filter @nexttimeplayer/relay start
 - GitHub 令牌仅存于 Web Storage（可选持久化），绝不记录日志、绝不写入 IndexedDB。
 - 运行时安全头由 `apps/web/public/_headers` 下发（spec §10 CSP）；`vite dev` 不应用 `_headers`，线上验证以响应头为准。
 
-### 9. B站 家用中转（生产必需）
+### 9. B站 家用中转（生产必需，已配置）
+
+> 2026-12-13 状态：生产已按本节配置完成（群晖中转 + Cloudflare Tunnel + Pages 变量），线上 `resolve` 实测返回视频 JSON，音频提取与歌词功能正常。以下 2026-12-12 记录保留为部署背景与排障依据。
 
 > 2026-12-12 实测：B站 风控按出口 IP 封禁 Cloudflare Workers——`api.bilibili.com`、`app.bilibili.com`、`api.live.bilibili.com` 均返回 HTTP 412 / `{"code":-412,"message":"request was banned"}`，更换 UA/Referer/游客 Cookie 无效；浏览器直连又因 B站 API 无 CORS（带 `Origin` 直接 403）不可行。因此「播放现场音频 / 歌词」的元数据请求须经住宅网络出口中转；音频字节仍由 Cloudflare 直连 B站 CDN 拉流（该 CDN 对 Workers 可达），不经中转。
 

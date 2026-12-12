@@ -1,10 +1,8 @@
-import { timeoutSignal } from "./abort";
+import { fetchAudioBlob } from "./audioChunks";
 import { db, type AudioCacheMeta } from "./db";
 
 export const AUDIO_CACHE_NAME = "audio-v1";
 export const CACHE_CAP_BYTES = 1024 * 1024 * 1024;
-// 自动缓存与兜底下载共用：卡死的转发连接若无超时会让 inflight 永挂，拖垮同曲所有重试
-const CACHE_FETCH_TIMEOUT_MS = 120_000;
 
 export function audioCacheKey(bvid: string, cid: string): string {
   return `https://offline.local/audio/${bvid}/${cid}`;
@@ -41,32 +39,14 @@ export async function cacheTrack(track: CacheableTrack, options: CacheTrackOptio
 }
 
 async function runCache(track: CacheableTrack, key: string, options: CacheTrackOptions): Promise<AudioCacheMeta> {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const url = `/api/bili/stream?bvid=${encodeURIComponent(track.bvid)}&cid=${encodeURIComponent(track.cid)}&q=high&full=1`;
-  const res = await fetchImpl(url, { signal: options.signal ?? timeoutSignal(CACHE_FETCH_TIMEOUT_MS) });
-  if (!res.ok || res.body === null) throw new Error(`cache fetch -> HTTP ${res.status}`);
-  const totalHeader = res.headers.get("content-length");
-  // 上游头不可信：非数字/Infinity/非正值一律视为未知，字节数以实际读到的为准，
-  // 否则 NaN/Infinity 会污染容量预算并让 LRU 清空全部缓存
-  const parsed = totalHeader === null ? null : Number(totalHeader);
-  const totalBytes = parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-  // 先完整读入内存再写入缓存：iOS Safari 对 clone 流式响应的 tee 行为不可靠，
-  // 分块缓存会偶发空写；单曲几 MB 内存开销可接受，换写入的确定性
-  const chunks: Uint8Array[] = [];
-  let received = 0;
-  const reader = res.body.getReader();
-  for (;;) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    chunks.push(chunk.value);
-    received += chunk.value.byteLength;
-    options.onProgress?.(received, totalBytes);
-  }
-  if (received === 0) throw new Error("empty_audio_body");
-  const type = res.headers.get("content-type") ?? "application/octet-stream";
+  // 分块 Range 下载：每块独立超时并带镜像重试，坏镜像只拖慢一块而不是整段下载
+  const audio = await fetchAudioBlob(
+    { bvid: track.bvid, cid: track.cid, quality: "high" },
+    { fetchImpl: options.fetchImpl, signal: options.signal, onProgress: options.onProgress },
+  );
   const cache = await caches.open(AUDIO_CACHE_NAME);
   try {
-    await cache.put(key, new Response(new Blob(chunks, { type }), { headers: { "content-type": type } }));
+    await cache.put(key, new Response(audio.blob, { headers: { "content-type": audio.type } }));
   } catch (err) {
     await cache.delete(key).catch(() => undefined);
     throw err;
@@ -77,7 +57,7 @@ async function runCache(track: CacheableTrack, key: string, options: CacheTrackO
     cid: track.cid,
     title: track.title,
     eventId: track.eventId,
-    bytes: received,
+    bytes: audio.bytes,
     cachedAt: Date.now(),
   };
   await db.audioCache.put(meta);

@@ -5,7 +5,6 @@ import {
   FILL_MAX_BYTES,
   FILL_RETRY_MS,
   FILL_WAIT_MS,
-  fillUrlFor,
   isWebKitLike,
   offlineKeyFor,
   parseStreamParams,
@@ -86,8 +85,8 @@ function delay(ms: number): Promise<void> {
 async function handleStream(request: Request, url: URL): Promise<Response> {
   const params = parseStreamParams(url);
   if (params === null) return fetch(request);
-  // full=1 是页面侧缓存下载请求，不是媒体拉流：直接透传，避免 SW 再起一次同曲填充
-  if (params.full) return fetch(request);
+  // full=1 / chunk=1 是页面侧缓存下载请求，不是媒体拉流：直接透传，避免 SW 再起一次同曲填充
+  if (params.full || params.chunk) return fetch(request);
   const key = offlineKeyFor(params.bvid, params.cid);
   const cache = await caches.open(AUDIO_CACHE);
   const cached = await cache.match(key);
@@ -96,7 +95,7 @@ async function handleStream(request: Request, url: URL): Promise<Response> {
   }
   // WebKit 引擎先整段缓存再应答；等它落盘（上限 FILL_WAIT_MS），超时/失败才回退透传
   if (isWebKitLike(self.navigator.userAgent)) {
-    filler.ensure(key, fillUrlFor(params));
+    filler.ensure(key, { bvid: params.bvid, cid: params.cid, quality: params.quality });
   }
   const pending = filler.pending(key);
   if (pending !== undefined) {

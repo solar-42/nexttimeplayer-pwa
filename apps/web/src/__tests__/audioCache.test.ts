@@ -21,10 +21,29 @@ function audioResponse(bytes: number[]): Response {
   });
 }
 
-function audioResponseWithContentLength(bytes: number[], contentLength: string): Response {
-  return new Response(new Blob([new Uint8Array(bytes)]), {
-    status: 200,
-    headers: { "content-type": "audio/mp4", "content-length": contentLength },
+function rangeOf(init?: RequestInit): string {
+  return (init?.headers as Record<string, string> | undefined)?.Range ?? "";
+}
+
+// 模拟 B站 音轨镜像：按请求起点返回下一段，chunkSize 控制每次实际返回的块大小
+function rangedServer(file: number[], chunkSize: number, seen: string[] = []): ReturnType<typeof vi.fn<typeof fetch>> {
+  return vi.fn<typeof fetch>(async (_url, init) => {
+    const range = rangeOf(init);
+    seen.push(range);
+    const match = /^bytes=(\d+)-(\d+)$/.exec(range);
+    if (match === null) return new Response("bad range", { status: 416 });
+    const start = Number(match[1]);
+    if (start >= file.length) return new Response(null, { status: 416 });
+    const end = Math.min(Number(match[2]), start + chunkSize - 1, file.length - 1);
+    const body = new Uint8Array(file.slice(start, end + 1));
+    return new Response(new Blob([body]), {
+      status: 206,
+      headers: {
+        "content-type": "audio/mp4",
+        "content-length": String(body.byteLength),
+        "content-range": `bytes ${start}-${end}/${file.length}`,
+      },
+    });
   });
 }
 
@@ -36,17 +55,24 @@ beforeEach(async () => {
 });
 
 describe("audioCache", () => {
-  it("downloads the full stream into Cache Storage and registers metadata", async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => audioResponse([1, 2, 3, 4]));
-    const progress: number[] = [];
-    const meta = await cacheTrack(track, { fetchImpl, onProgress: (received) => progress.push(received) });
-    expect(fetchImpl).toHaveBeenCalledWith("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=111&q=high&full=1", expect.anything());
-    expect(meta.bytes).toBe(4);
-    expect(progress.at(-1)).toBe(4);
+  it("downloads the track in sequential range chunks into Cache Storage", async () => {
+    const file = Array.from({ length: 12 }, (_, i) => i + 1);
+    const ranges: string[] = [];
+    const fetchImpl = rangedServer(file, 5, ranges);
+    const progress: Array<[number, number | null]> = [];
+    const meta = await cacheTrack(track, { fetchImpl, onProgress: (received, total) => progress.push([received, total]) });
+    expect(fetchImpl).toHaveBeenCalledWith("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=111&q=high&chunk=1", expect.anything());
+    expect(ranges).toEqual(["bytes=0-2097151", "bytes=5-2097156", "bytes=10-2097161"]);
+    expect(meta.bytes).toBe(12);
+    expect(progress).toEqual([
+      [5, 12],
+      [10, 12],
+      [12, 12],
+    ]);
     const cache = await caches.open(AUDIO_CACHE_NAME);
     const hit = await cache.match(audioCacheKey("BV1Md4y1T7VW", "111"));
     expect(hit).toBeDefined();
-    expect((await hit!.blob()).size).toBe(4);
+    expect((await hit!.blob()).size).toBe(12);
     expect((await getCachedMeta("BV1Md4y1T7VW", "111"))?.title).toBe("云烟成雨");
   });
 
@@ -60,16 +86,34 @@ describe("audioCache", () => {
     );
     const first = cacheTrack(track, { fetchImpl });
     const second = cacheTrack(track, { fetchImpl });
-    resolveFetch(audioResponse([9]));
+    resolveFetch(
+      new Response(new Blob([new Uint8Array([9])]), {
+        status: 206,
+        headers: { "content-type": "audio/mp4", "content-range": "bytes 0-0/1" },
+      }),
+    );
     await Promise.all([first, second]);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("rejects on upstream errors without registering metadata", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response("boom", { status: 502 }));
-    await expect(cacheTrack(track, { fetchImpl })).rejects.toThrow("HTTP 502");
+    await expect(cacheTrack(track, { fetchImpl })).rejects.toThrow("audio_chunk_failed");
     expect(await getCachedMeta("BV1Md4y1T7VW", "111")).toBeUndefined();
     expect(await listCached()).toEqual([]);
+  });
+
+  it("uses the received byte count even when content-length lies", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(
+      async () =>
+        new Response(new Blob([new Uint8Array([1, 2, 3, 4])]), {
+          status: 206,
+          headers: { "content-type": "audio/mp4", "content-length": "abc", "content-range": "bytes 0-3/4" },
+        }),
+    );
+    const meta = await cacheTrack(track, { fetchImpl });
+    expect(meta.bytes).toBe(4);
+    expect((await getCachedMeta(track.bvid, track.cid))?.bytes).toBe(4);
   });
 
   it("deletes the metadata row and the cache entry together", async () => {
@@ -103,19 +147,6 @@ describe("audioCache", () => {
     expect(deleted).toBe(1);
     expect((await listCached()).map((row) => row.title)).toEqual(["mid", "new"]);
     expect(await totalCachedBytes()).toBe(1200);
-  });
-
-  it("falls back to the received byte count when content-length is not a finite number", async () => {
-    const cases: Array<[string, string]> = [
-      ["abc", "3"],
-      ["Infinity", "4"],
-    ];
-    for (const [header, cid] of cases) {
-      const fetchImpl = vi.fn<typeof fetch>(async () => audioResponseWithContentLength([1, 2, 3, 4], header));
-      const meta = await cacheTrack({ ...track, cid }, { fetchImpl });
-      expect(meta.bytes).toBe(4);
-      expect((await getCachedMeta(track.bvid, cid))?.bytes).toBe(4);
-    }
   });
 
   it("ignores non-finite byte rows when totalling and cleaning up the cache", async () => {

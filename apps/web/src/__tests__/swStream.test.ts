@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { chunkStreamUrl } from "../lib/audioChunks";
 import {
   AudioFillController,
-  fillUrlFor,
   isWebKitLike,
   offlineKeyFor,
   parseStreamParams,
@@ -61,14 +61,16 @@ describe("isWebKitLike", () => {
 });
 
 describe("parseStreamParams", () => {
-  it("extracts identifiers, quality and full flag", () => {
+  it("extracts identifiers, quality, full and chunk flags", () => {
     const params = parseStreamParams(streamUrl("/api/bili/stream?bvid=BV1&cid=222&q=low&full=1"));
-    expect(params).toEqual({ bvid: "BV1", cid: "222", quality: "low", full: true });
+    expect(params).toEqual({ bvid: "BV1", cid: "222", quality: "low", full: true, chunk: false });
+    const chunk = parseStreamParams(streamUrl("/api/bili/stream?bvid=BV1&cid=222&chunk=1"));
+    expect(chunk).toEqual({ bvid: "BV1", cid: "222", quality: "high", full: false, chunk: true });
   });
 
-  it("defaults the quality to high and full to false", () => {
+  it("defaults the quality to high and the flags to false", () => {
     const params = parseStreamParams(streamUrl("/api/bili/stream?bvid=BV1&cid=222"));
-    expect(params).toEqual({ bvid: "BV1", cid: "222", quality: "high", full: false });
+    expect(params).toEqual({ bvid: "BV1", cid: "222", quality: "high", full: false, chunk: false });
   });
 
   it("returns null without bvid or cid", () => {
@@ -77,12 +79,12 @@ describe("parseStreamParams", () => {
   });
 });
 
-describe("offlineKeyFor / fillUrlFor", () => {
-  it("reuses the audio cache key layout and the full=1 relay url", () => {
+describe("offlineKeyFor / chunkStreamUrl", () => {
+  it("reuses the audio cache key layout and the chunked relay url", () => {
     expect(offlineKeyFor("BV1", "222")).toBe("https://offline.local/audio/BV1/222");
-    const params = parseStreamParams(streamUrl("/api/bili/stream?bvid=BV1&cid=222&q=low"));
-    expect(params).not.toBeNull();
-    expect(fillUrlFor(params!)).toBe("/api/bili/stream?bvid=BV1&cid=222&q=low&full=1");
+    expect(chunkStreamUrl({ bvid: "BV1", cid: "222", quality: "low" })).toBe(
+      "/api/bili/stream?bvid=BV1&cid=222&q=low&chunk=1",
+    );
   });
 });
 
@@ -128,19 +130,30 @@ function audioResponse(body: number[], contentLength?: number): Response {
   return new Response(blob, { status: 200, headers });
 }
 
+// 声明总长度超过上限的首块：helper 收到后会立即放弃，不会继续拉取
+function oversizedRangeResponse(body: number[], total: number): Response {
+  return new Response(makeBlob(body), {
+    status: 206,
+    headers: { "content-type": "audio/mp4", "content-range": `bytes 0-${body.length - 1}/${total}` },
+  });
+}
+
 async function createCache(): Promise<Cache> {
   return (await caches.open(`stream-test-${Math.random().toString(36).slice(2)}`)) as unknown as Cache;
 }
 
+const fillSource = { bvid: "BV1", cid: "222" };
+
 describe("AudioFillController", () => {
-  it("downloads the whole track once and commits it to the cache", async () => {
+  it("downloads the whole track once through chunked ranges and commits it to the cache", async () => {
     const cache = await createCache();
     const fetchImpl = vi.fn(async () => audioResponse([1, 2, 3, 4]));
     const filler = new AudioFillController({ fetchImpl, openCache: async () => cache });
-    filler.ensure("key", "/fill");
-    filler.ensure("key", "/fill");
+    filler.ensure("key", fillSource);
+    filler.ensure("key", fillSource);
     await filler.pending("key");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith("/api/bili/stream?bvid=BV1&cid=222&q=high&chunk=1", expect.anything());
     const stored = await cache.match("key");
     expect(stored).toBeDefined();
     expect(new Uint8Array(await (await stored!.blob()).arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]));
@@ -150,7 +163,7 @@ describe("AudioFillController", () => {
     const cache = await createCache();
     const fetchImpl = vi.fn(async () => audioResponse([1]));
     const filler = new AudioFillController({ fetchImpl, openCache: async () => cache, shouldFill: () => false });
-    filler.ensure("key", "/fill");
+    filler.ensure("key", fillSource);
     expect(filler.pending("key")).toBeUndefined();
     await Promise.resolve();
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -158,7 +171,8 @@ describe("AudioFillController", () => {
 
   it("skips oversized tracks and retries only after the cooldown", async () => {
     const cache = await createCache();
-    const fetchImpl = vi.fn(async () => audioResponse([1, 2], 2 + 1024));
+    const total = 2 + 1024;
+    const fetchImpl = vi.fn(async () => oversizedRangeResponse([1, 2], total));
     let now = 0;
     const filler = new AudioFillController({
       fetchImpl,
@@ -167,15 +181,15 @@ describe("AudioFillController", () => {
       retryMs: 60_000,
       now: () => now,
     });
-    filler.ensure("key", "/fill");
+    filler.ensure("key", fillSource);
     await filler.pending("key");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(await cache.match("key")).toBeUndefined();
-    filler.ensure("key", "/fill");
+    filler.ensure("key", fillSource);
     await Promise.resolve();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     now = 60_001;
-    filler.ensure("key", "/fill");
+    filler.ensure("key", fillSource);
     await filler.pending("key");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
@@ -190,15 +204,15 @@ describe("AudioFillController", () => {
       retryMs: 1000,
       now: () => now,
     });
-    filler.ensure("key", "/fill");
+    filler.ensure("key", fillSource);
     await filler.pending("key");
     expect(await cache.match("key")).toBeUndefined();
-    filler.ensure("key", "/fill");
+    filler.ensure("key", fillSource);
     await Promise.resolve();
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
     now = 1001;
-    filler.ensure("key", "/fill");
+    filler.ensure("key", fillSource);
     await filler.pending("key");
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(6);
   });
 });

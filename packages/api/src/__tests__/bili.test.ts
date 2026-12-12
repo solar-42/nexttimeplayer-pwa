@@ -307,6 +307,141 @@ describe("bili stream", () => {
   });
 });
 
+function chunkResponse(start: number, bodyBytes: number[], total: number): Response {
+  return new Response(new Uint8Array(bodyBytes), {
+    status: 206,
+    headers: {
+      "content-range": `bytes ${start}-${start + bodyBytes.length - 1}/${total}`,
+      "content-length": String(bodyBytes.length),
+      "content-type": "audio/mp4",
+    },
+  });
+}
+
+function stalledChunkRoute(url: string): Route {
+  return {
+    match: (u) => u === url,
+    handle: (_u, init) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            init?.signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+          },
+        }),
+        { status: 206, headers: { "content-range": "bytes 0-4/12", "content-type": "audio/mp4" } },
+      ),
+  };
+}
+
+describe("bili stream chunk mode", () => {
+  const chunkQuery = `${streamQuery}high&chunk=1`;
+
+  it("rejects missing, unbounded, inverted or oversized ranges before touching upstream", async () => {
+    const { fetch: upstream, calls } = routedFetch([playurlRoute(), audioRoute(AUDIO_HIGH, 206)]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    expect((await app.request(chunkQuery)).status).toBe(400);
+    expect((await app.request(chunkQuery, { headers: { Range: "bytes=0-" } })).status).toBe(400);
+    expect((await app.request(chunkQuery, { headers: { Range: "bytes=5-2" } })).status).toBe(400);
+    expect((await app.request(chunkQuery, { headers: { Range: "bytes=0-99999999" } })).status).toBe(400);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("buffers exactly one chunk and reports the actual returned range", async () => {
+    const route: Route = {
+      match: (u) => u === AUDIO_HIGH,
+      handle: () =>
+        new Response(new Uint8Array([1, 2, 3, 4, 5]), {
+          status: 206,
+          headers: {
+            "content-range": "bytes 0-4/12",
+            "content-length": "5",
+            "content-type": "audio/mp4",
+            "set-cookie": "sid=secret",
+          },
+        }),
+    };
+    const { fetch: upstream, calls } = routedFetch([playurlRoute(), route]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(chunkQuery, { headers: { Range: "bytes=0-11" } });
+    expect(res.status).toBe(206);
+    expect(res.headers.get("content-range")).toBe("bytes 0-4/12");
+    expect(res.headers.get("content-length")).toBe("5");
+    expect(res.headers.get("content-type")).toBe("audio/mp4");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4, 5]));
+    const audioCall = calls.find((c) => c.url === AUDIO_HIGH);
+    expect((audioCall?.init?.headers as Record<string, string>).Range).toBe("bytes=0-11");
+  });
+
+  it("rotates to the next mirror when a mirror returns a short body", async () => {
+    const backup = "https://upos-backup.example.com/short.m4s?deadline=9999999999";
+    const short: Route = {
+      match: (u) => u === AUDIO_HIGH,
+      handle: () =>
+        new Response(new Uint8Array([1, 2, 3]), {
+          status: 206,
+          headers: { "content-range": "bytes 0-4/12", "content-type": "audio/mp4" },
+        }),
+    };
+    const good: Route = { match: (u) => u === backup, handle: () => chunkResponse(0, [1, 2, 3, 4, 5], 12) };
+    const { fetch: upstream } = routedFetch([
+      playurlRoute({ high: AUDIO_HIGH, low: AUDIO_LOW, highBackups: [backup] }),
+      short,
+      good,
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(chunkQuery, { headers: { Range: "bytes=0-4" } });
+    expect(res.status).toBe(206);
+    expect(res.headers.get("content-range")).toBe("bytes 0-4/12");
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4, 5]));
+  });
+
+  it("aborts a mirror whose chunk body stalls and rotates", async () => {
+    const backup = "https://upos-backup.example.com/stall.m4s?deadline=9999999999";
+    const good: Route = { match: (u) => u === backup, handle: () => chunkResponse(0, [9, 9, 9, 9, 9], 12) };
+    const { fetch: upstream } = routedFetch([
+      playurlRoute({ high: AUDIO_HIGH, low: AUDIO_LOW, highBackups: [backup] }),
+      stalledChunkRoute(AUDIO_HIGH),
+      good,
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream, audioChunkMs: 25 });
+    const res = await app.request(chunkQuery, { headers: { Range: "bytes=0-4" } });
+    expect(res.status).toBe(206);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([9, 9, 9, 9, 9]));
+  });
+
+  it("re-resolves once when every chunk candidate is stale", async () => {
+    const fresh = "https://upos.example.com/audio-fresh.m4s?deadline=9999999999";
+    let playurlCalls = 0;
+    const { fetch: upstream } = routedFetch([
+      {
+        match: (url) => url.includes("/x/player/playurl"),
+        handle: () => {
+          playurlCalls += 1;
+          const url = playurlCalls === 1 ? AUDIO_HIGH : fresh;
+          return Response.json({ code: 0, data: { dash: { audio: [{ id: 30280, baseUrl: url }] } } });
+        },
+      },
+      audioRoute(AUDIO_HIGH, 403),
+      { match: (u) => u === fresh, handle: () => chunkResponse(0, [7, 7], 2) },
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(chunkQuery, { headers: { Range: "bytes=0-1" } });
+    expect(res.status).toBe(206);
+    expect(playurlCalls).toBe(2);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([7, 7]));
+  });
+
+  it("maps exhausted chunk candidates to 502", async () => {
+    const { fetch: upstream } = routedFetch([playurlRoute(), audioRoute(AUDIO_HIGH, 500)]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(chunkQuery, { headers: { Range: "bytes=0-4" } });
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as { error: string }).error).toBe("upstream_unavailable");
+  });
+});
+
 const wbiBody = JSON.stringify({
   code: 0,
   data: {

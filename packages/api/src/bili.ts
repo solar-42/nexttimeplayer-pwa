@@ -11,11 +11,16 @@ import type { ApiEnv, AppBindings } from "./env";
 export interface BiliDeps {
   fetchUpstream?: typeof fetch;
   audioTtfbMs?: number;
+  audioChunkMs?: number;
 }
 
 const VIEW_URL = "https://api.bilibili.com/x/web-interface/view";
 const RELAY_TIMEOUT_MS = 10_000;
 const AUDIO_TTFB_MS = 5_000;
+const AUDIO_CHUNK_MS = 30_000;
+const AUDIO_CHUNK_MAX_BYTES = 8 * 1024 * 1024;
+const CHUNK_RANGE_RE = /^bytes=(\d{1,10})-(\d{1,10})$/;
+const CHUNK_CONTENT_RANGE_RE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i;
 const AUDIO_HOST_COOLDOWN_MS = 5 * 60 * 1000;
 const RELAY_FINAL_URL_HEADER = "x-relay-final-url";
 const UA =
@@ -238,6 +243,79 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     return stale ? { kind: "stale" } : { kind: "failed" };
   }
 
+  type ChunkPayload = {
+    kind: "ok";
+    status: 200 | 206;
+    bytes: Uint8Array;
+    total: number | null;
+    contentType: string | null;
+  };
+  type ChunkFetchResult = ChunkPayload | { kind: "stale" } | { kind: "failed" };
+  type ChunkPickResult = { kind: "ok"; payload: ChunkPayload } | { kind: "stale" } | { kind: "failed" };
+
+  // 缓存下载分块：整块读完再返回，超时/短包/慢速镜像立即换候选重试，
+  // 避免单条长连接占住整段下载、坏镜像拖死全局进度
+  async function fetchAudioChunk(url: string, start: number, end: number, timeoutMs: number): Promise<ChunkFetchResult> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchUpstream(url, {
+        headers: { ...UPSTREAM_HEADERS, Range: `bytes=${start}-${end}` },
+        signal: controller.signal,
+      });
+      if (res.status === 403 || res.status === 410) {
+        await res.body?.cancel().catch(() => undefined);
+        return { kind: "stale" };
+      }
+      if (res.status !== 200 && res.status !== 206) {
+        await res.body?.cancel().catch(() => undefined);
+        return { kind: "failed" };
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const contentType = res.headers.get("content-type");
+      if (bytes.byteLength === 0) return { kind: "failed" };
+      if (res.status === 200) {
+        // 部分 CDN 忽略 Range：仅整段返回可接受，且必须从 0 开始
+        if (start !== 0) return { kind: "failed" };
+        return { kind: "ok", status: 200, bytes, total: bytes.byteLength, contentType };
+      }
+      const header = res.headers.get("content-range");
+      const parsed = header === null ? null : CHUNK_CONTENT_RANGE_RE.exec(header);
+      if (parsed !== null) {
+        const rangeStart = Number(parsed[1]);
+        const rangeEnd = Number(parsed[2]);
+        if (rangeStart !== start || rangeEnd - rangeStart + 1 !== bytes.byteLength) return { kind: "failed" };
+        return { kind: "ok", status: 206, bytes, total: parsed[3] === "*" ? null : Number(parsed[3]), contentType };
+      }
+      return { kind: "ok", status: 206, bytes, total: null, contentType };
+    } catch {
+      return { kind: "failed" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function pickAudioChunk(urls: string[], start: number, end: number, timeoutMs: number): Promise<ChunkPickResult> {
+    const triedHosts = new Set<string>();
+    let stale = false;
+    for (const url of orderCandidates(urls)) {
+      const host = hostOf(url);
+      if (triedHosts.has(host)) continue;
+      triedHosts.add(host);
+      const result = await fetchAudioChunk(url, start, end, timeoutMs);
+      if (result.kind === "ok") {
+        badHosts.delete(host);
+        return { kind: "ok", payload: result };
+      }
+      if (result.kind === "stale") {
+        stale = true;
+        continue;
+      }
+      badHosts.set(host, Date.now() + AUDIO_HOST_COOLDOWN_MS);
+    }
+    return stale ? { kind: "stale" } : { kind: "failed" };
+  }
+
   async function resolveBvidFromUrl(raw: string, api: typeof fetch): Promise<string | null> {
     let parsed: URL;
     try {
@@ -318,12 +396,49 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     if (!BVID_RE.test(bvid)) return jsonError(400, "invalid_bvid");
     if (!CID_RE.test(cid)) return jsonError(400, "invalid_cid");
     if (q !== "high" && q !== "low") return jsonError(400, "invalid_q");
-    const range = c.req.query("full") === "1" ? null : (c.req.header("range") ?? null);
+    const rangeHeader = c.req.header("range") ?? null;
+    const chunkMode = c.req.query("chunk") === "1";
+    let chunk: { start: number; end: number } | null = null;
+    if (chunkMode) {
+      const parsed = rangeHeader === null ? null : CHUNK_RANGE_RE.exec(rangeHeader);
+      if (parsed === null) return jsonError(400, "invalid_range");
+      const start = Number(parsed[1]);
+      const end = Number(parsed[2]);
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return jsonError(400, "invalid_range");
+      if (end < start || end - start + 1 > AUDIO_CHUNK_MAX_BYTES) return jsonError(400, "invalid_range");
+      chunk = { start, end };
+    }
+    const range = chunkMode || c.req.query("full") === "1" ? null : rangeHeader;
     const ttfbMs = deps.audioTtfbMs ?? AUDIO_TTFB_MS;
+    const chunkMs = deps.audioChunkMs ?? AUDIO_CHUNK_MS;
 
     const first = await resolveAudio(bvid, cid, q, api);
     if (first.kind === "unsupported") return jsonError(415, "flv_unsupported");
     if (first.kind === "error") return jsonError(502, "upstream_unavailable");
+
+    if (chunk !== null) {
+      const { start, end } = chunk;
+      let pickedChunk = await pickAudioChunk(first.urls, start, end, chunkMs);
+      if (pickedChunk.kind === "stale") {
+        audioCache.delete(`${bvid}:${cid}:${q}`);
+        const second = await resolveAudio(bvid, cid, q, api);
+        if (second.kind !== "ok") return jsonError(502, "upstream_unavailable");
+        pickedChunk = await pickAudioChunk(second.urls, start, end, chunkMs);
+      }
+      if (pickedChunk.kind !== "ok") return jsonError(502, "upstream_unavailable");
+      const payload = pickedChunk.payload;
+      const headers = new Headers();
+      headers.set("Cache-Control", "no-store");
+      headers.set("Accept-Ranges", "bytes");
+      headers.set("Content-Length", String(payload.bytes.byteLength));
+      if (payload.contentType !== null) headers.set("Content-Type", payload.contentType);
+      if (payload.status === 206) {
+        const actualEnd = start + payload.bytes.byteLength - 1;
+        headers.set("Content-Range", `bytes ${start}-${actualEnd}/${payload.total ?? "*"}`);
+      }
+      return new Response(payload.bytes, { status: payload.status, headers });
+    }
+
     let picked = await pickAudio(first.urls, range, ttfbMs);
     if (picked.kind === "stale") {
       audioCache.delete(`${bvid}:${cid}:${q}`);

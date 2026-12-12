@@ -1,4 +1,5 @@
 import { timeoutSignal } from "../lib/abort";
+import { fetchAudioBlob, type AudioChunkSource, type FetchLike } from "../lib/audioChunks";
 import { parseRangeHeader } from "./range";
 
 // Safari/WebKit 逐段拉流时每段都付一次中转首字节；把整段缓存到本地后，
@@ -14,6 +15,7 @@ export interface StreamParams {
   cid: string;
   quality: string;
   full: boolean;
+  chunk: boolean;
 }
 
 // Safari/WebKit 的媒体加载器要么逐段请求、要么抱住一个慢响应不放：
@@ -34,16 +36,12 @@ export function parseStreamParams(url: URL): StreamParams | null {
     cid,
     quality: url.searchParams.get("q") ?? "high",
     full: url.searchParams.get("full") === "1",
+    chunk: url.searchParams.get("chunk") === "1",
   };
 }
 
 export function offlineKeyFor(bvid: string, cid: string): string {
   return `https://offline.local/audio/${bvid}/${cid}`;
-}
-
-export function fillUrlFor(params: StreamParams): string {
-  const query = new URLSearchParams({ bvid: params.bvid, cid: params.cid, q: params.quality, full: "1" });
-  return `/api/bili/stream?${query.toString()}`;
 }
 
 export function serveBlobResponse(request: Request, blob: Blob, sourceHeaders?: HeadersInit): Response {
@@ -63,7 +61,7 @@ export function serveBlobResponse(request: Request, blob: Blob, sourceHeaders?: 
 }
 
 export interface AudioFillDeps {
-  fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
+  fetchImpl: FetchLike;
   openCache: () => Promise<Cache>;
   shouldFill?: () => boolean;
   maxBytes?: number;
@@ -71,7 +69,7 @@ export interface AudioFillDeps {
   now?: () => number;
 }
 
-// 每首曲目只拉一次整段（full=1）写入 audio-v1；cache.put 在响应完整读完前原子不可见，
+// 每首曲目只拉一次整段（分块 chunk=1）写入 audio-v1；cache.put 在响应完整读完前原子不可见，
 // 因此下载期间的再请求继续走透传，落盘后自然切到缓存应答。
 export class AudioFillController {
   private readonly inflight = new Map<string, Promise<void>>();
@@ -96,12 +94,12 @@ export class AudioFillController {
     return this.inflight.get(key);
   }
 
-  ensure(key: string, streamUrl: string): void {
+  ensure(key: string, source: AudioChunkSource): void {
     if (this.inflight.has(key)) return;
     if (!this.shouldFill()) return;
     const failedAt = this.failedAt.get(key);
     if (failedAt !== undefined && this.now() - failedAt < this.retryMs) return;
-    const task = this.run(key, streamUrl)
+    const task = this.run(key, source)
       .catch(() => {
         this.failedAt.set(key, this.now());
       })
@@ -111,19 +109,18 @@ export class AudioFillController {
     this.inflight.set(key, task);
   }
 
-  private async run(key: string, streamUrl: string): Promise<void> {
-    const res = await this.fetchImpl(streamUrl, { signal: timeoutSignal(FILL_TIMEOUT_MS) });
-    if (!res.ok || res.body === null) {
-      await res.body?.cancel().catch(() => undefined);
-      throw new Error(`fill -> HTTP ${res.status}`);
-    }
-    const length = Number(res.headers.get("content-length"));
-    // 长度未知或超限时放弃整段缓存（超长演出回退到逐段透传，避免吃掉几十上百 MB 内存/流量）
-    if (!Number.isFinite(length) || length <= 0 || length > this.maxBytes) {
-      await res.body.cancel().catch(() => undefined);
-      throw new Error("fill skipped: size");
-    }
+  private async run(key: string, source: AudioChunkSource): Promise<void> {
+    const audio = await fetchAudioBlob(source, {
+      fetchImpl: this.fetchImpl,
+      signal: timeoutSignal(FILL_TIMEOUT_MS),
+      maxBytes: this.maxBytes,
+    });
     const cache = await this.openCache();
-    await cache.put(key, res);
+    await cache.put(
+      key,
+      new Response(audio.blob, {
+        headers: { "content-type": audio.type, "content-length": String(audio.bytes) },
+      }),
+    );
   }
 }
