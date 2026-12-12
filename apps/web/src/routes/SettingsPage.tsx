@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router";
+import { DeviceFlowConnect } from "../components/DeviceFlowConnect";
 import { PageHeader } from "../components/PageHeader";
 import { Button } from "../components/ui/Button";
 import { InsetGroup } from "../components/ui/InsetGroup";
 import { Switch } from "../components/ui/Switch";
 import { CACHE_CAP_BYTES, cleanupOldest, deleteEvent, listCached } from "../lib/audioCache";
 import { useCatalogStore } from "../lib/catalogStore";
+import { githubClientId } from "../lib/contribution/auth";
 import { db, getSettings, type AudioCacheMeta } from "../lib/db";
 import { formatBytes } from "../lib/format";
+import { useOnline } from "../lib/network";
 import { saveThemePreference, THEME_OPTIONS, type ThemePreference } from "../lib/theme";
 
 export function SettingsPage() {
@@ -27,6 +30,8 @@ export function SettingsPage() {
   const [cacheMessage, setCacheMessage] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemePreference>("system");
   const [themeMessage, setThemeMessage] = useState<string | null>(null);
+  const online = useOnline();
+  const githubEnabled = githubClientId() !== null;
 
   useEffect(() => {
     void getSettings().then((row) => {
@@ -199,6 +204,14 @@ export function SettingsPage() {
           </Button>
         </div>
       </InsetGroup>
+
+      {githubEnabled ? (
+        <InsetGroup title="GitHub 连接">
+          <div className="px-4 py-3">
+            <DeviceFlowConnect online={online} onSessionChange={() => undefined} />
+          </div>
+        </InsetGroup>
+      ) : null}
 
       <InsetGroup title="歌词与隐私">
         <div className="space-y-3 px-4 py-3 text-subhead">

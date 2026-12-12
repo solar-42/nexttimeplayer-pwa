@@ -24,6 +24,7 @@ export interface PlayerState {
   error: string | null;
   lastEventBiliUrl: string | null;
   playEvent: (event: EventRecord, sourceIndex?: number) => Promise<void>;
+  playFrom: (event: EventRecord, tracks: Track[], index: number) => void;
   playTrackAt: (index: number) => void;
   toggle: () => void;
   next: () => void;
@@ -118,6 +119,29 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
     set({ eventId: event.id, eventTitle: event.data.title, queue, currentIndex: 0, error: null });
+    persistSnapshot();
+    void loadCurrent();
+  },
+
+  // 已有曲目列表（如缓存行）直接按曲目开播：跳过 resolve，离线也可用，队列保留整场顺序
+  playFrom(event, tracks, index) {
+    const safeIndex = Math.min(Math.max(index, 0), tracks.length - 1);
+    const target = tracks[safeIndex];
+    if (target === undefined) return;
+    clearAutoCache();
+    lastEventRequest = event;
+    set({
+      eventId: event.id,
+      eventTitle: event.data.title,
+      queue: tracks,
+      currentIndex: safeIndex,
+      playing: false,
+      position: 0,
+      duration: target.durationSeconds,
+      buffered: 0,
+      error: null,
+      lastEventBiliUrl: event.data.links.find((link) => isBilibiliUrl(link.url))?.url ?? null,
+    });
     persistSnapshot();
     void loadCurrent();
   },

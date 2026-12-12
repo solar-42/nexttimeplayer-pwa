@@ -1,11 +1,13 @@
 import type { EventRecord } from "@nexttimeplayer/shared";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventTracks } from "../components/EventTracks";
 import { audioCacheKey, cacheTrack, deleteTrack } from "../lib/audioCache";
 import { biliApi } from "../lib/bili";
 import { db } from "../lib/db";
+import { usePlayerStore } from "../lib/playerStore";
 
 vi.mock("../lib/bili", () => {
   const fixture = {
@@ -60,22 +62,41 @@ const event: EventRecord = {
   },
 };
 
+function renderTracks() {
+  return render(
+    <MemoryRouter initialEntries={[`/events/${event.id}`]}>
+      <Routes>
+        <Route path="/player" element={<p>player-page</p>} />
+        <Route path="*" element={<EventTracks event={event} />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 beforeEach(async () => {
   vi.clearAllMocks();
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.resolve());
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
   Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
   await db.audioCache.clear();
 });
 
+afterEach(() => {
+  usePlayerStore.getState().stop();
+  vi.restoreAllMocks();
+});
+
 describe("EventTracks", () => {
   it("renders the resolved track list", async () => {
-    render(<EventTracks event={event} />);
+    renderTracks();
     expect(await screen.findByText("云烟成雨")).toBeInTheDocument();
     expect(screen.getByText("秋酿")).toBeInTheDocument();
   });
 
   it("caches a single track and marks it cached", async () => {
     const user = userEvent.setup();
-    render(<EventTracks event={event} />);
+    renderTracks();
     const buttons = await screen.findAllByRole("button", { name: "缓存" });
     await user.click(buttons[0]!);
     await waitFor(() =>
@@ -85,6 +106,26 @@ describe("EventTracks", () => {
       ),
     );
     expect(await screen.findByText("已缓存")).toBeInTheDocument();
+  });
+
+  it("plays a cached track by clicking it and opens the player page", async () => {
+    await db.audioCache.put({
+      key: audioCacheKey("BV1Md4y1T7VW", "222"),
+      bvid: "BV1Md4y1T7VW",
+      cid: "222",
+      title: "秋酿",
+      eventId: event.id,
+      bytes: 1,
+      cachedAt: 1,
+    });
+    const user = userEvent.setup();
+    renderTracks();
+    await user.click(await screen.findByRole("button", { name: "播放 秋酿" }));
+    expect(await screen.findByText("player-page")).toBeInTheDocument();
+    const state = usePlayerStore.getState();
+    expect(state.eventId).toBe(event.id);
+    expect(state.queue).toHaveLength(2);
+    expect(state.queue[state.currentIndex]?.cid).toBe("222");
   });
 
   it("skips already cached tracks in the cache-all action", async () => {
@@ -98,7 +139,7 @@ describe("EventTracks", () => {
       cachedAt: 1,
     });
     const user = userEvent.setup();
-    render(<EventTracks event={event} />);
+    renderTracks();
     await screen.findByText("已缓存");
     await user.click(screen.getByRole("button", { name: "整场缓存" }));
     await waitFor(() => expect(vi.mocked(cacheTrack)).toHaveBeenCalledTimes(1));
@@ -107,7 +148,7 @@ describe("EventTracks", () => {
 
   it("greys out uncached tracks and disables caching while offline", async () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
-    render(<EventTracks event={event} />);
+    renderTracks();
     expect(await screen.findAllByText("需联网")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "整场缓存" })).toBeDisabled();
   });
@@ -126,7 +167,7 @@ describe("EventTracks", () => {
       cachedAt: 1,
     });
     const user = userEvent.setup();
-    render(<EventTracks event={event} />);
+    renderTracks();
     expect(await screen.findByText("未能解析在线曲目，仅显示已缓存曲目")).toBeInTheDocument();
     // 已缓存曲目仍可见、可删除（离线回退列表完全来自本地缓存）
     expect(await screen.findByText("云烟成雨")).toBeInTheDocument();
@@ -139,7 +180,7 @@ describe("EventTracks", () => {
   it("keeps the resolve error message when nothing is cached offline", async () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
     vi.mocked(biliApi.resolve).mockRejectedValueOnce(new Error("resolve -> offline"));
-    render(<EventTracks event={event} />);
+    renderTracks();
     expect(await screen.findByText("视频信息解析失败，暂时无法缓存")).toBeInTheDocument();
     expect(screen.queryByText("未能解析在线曲目，仅显示已缓存曲目")).not.toBeInTheDocument();
   });

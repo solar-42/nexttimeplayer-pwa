@@ -1,10 +1,12 @@
 import { trackKeyOf, type EventRecord, type Track } from "@nexttimeplayer/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { audioCacheKey, cacheTrack, deleteTrack, listCached } from "../lib/audioCache";
 import { biliApi, isBilibiliUrl } from "../lib/bili";
 import { formatBytes } from "../lib/format";
 import { buildQueue, type BiliSource } from "../lib/matching";
 import { useOnline } from "../lib/network";
+import { usePlayerStore } from "../lib/playerStore";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 
@@ -20,6 +22,8 @@ export function EventTracks({ event }: { event: EventRecord }) {
   const [cachedOnly, setCachedOnly] = useState(false);
   const [status, setStatus] = useState<Record<string, RowStatus>>({});
   const online = useOnline();
+  const navigate = useNavigate();
+  const playFrom = usePlayerStore((s) => s.playFrom);
   const seqRef = useRef(0);
   const biliLinks = useMemo(() => event.data.links.filter((link) => isBilibiliUrl(link.url)), [event]);
 
@@ -118,6 +122,12 @@ export function EventTracks({ event }: { event: EventRecord }) {
     }
   };
 
+  const playCached = (index: number) => {
+    if (tracks === null) return;
+    playFrom(event, tracks, index);
+    navigate("/player");
+  };
+
   const cacheAll = async () => {
     if (tracks === null) return;
     for (const track of tracks) {
@@ -149,44 +159,56 @@ export function EventTracks({ event }: { event: EventRecord }) {
             resolveError === null ? <p className="text-sm text-ink-2">没有可缓存的曲目</p> : null
           ) : (
             <ul className="[&>li+li]:hairline-t rounded-xl bg-surface">
-          {tracks.map((track) => {
-            const key = audioCacheKey(track.bvid, track.cid);
-            const row = status[key] ?? { kind: "absent" as const };
-            const blocked = !online && row.kind !== "cached";
-            return (
-              <li
-                key={track.trackKey}
-                className={`flex min-h-11 items-center gap-3 px-4 py-2 text-sm ${blocked ? "opacity-50" : ""}`}
-              >
-                <span className="flex-1 truncate">{track.title}</span>
-                {row.kind === "cached" ? (
-                  <span className="text-xs text-ink-2">已缓存</span>
-                ) : blocked ? (
-                  <Badge tone="neutral">需联网</Badge>
-                ) : row.kind === "caching" ? (
-                  <span className="text-xs text-ink-2">
-                    {row.total !== undefined && row.total > 0
-                      ? `${Math.floor((row.received / row.total) * 100)}%`
-                      : formatBytes(row.received)}
-                  </span>
-                ) : null}
-                {row.kind === "cached" ? (
-                  <Button variant="plain" className="min-h-11 px-2 text-caption text-ink-2" onClick={() => void removeOne(track)}>
-                    删除
-                  </Button>
-                ) : (
-                  <Button
-                    variant="plain"
-                    className="min-h-11 px-2 text-caption"
-                    onClick={() => void cacheOne(track)}
-                    disabled={row.kind === "caching" || !online}
+              {tracks.map((track, index) => {
+                const key = audioCacheKey(track.bvid, track.cid);
+                const row = status[key] ?? { kind: "absent" as const };
+                const blocked = !online && row.kind !== "cached";
+                return (
+                  <li
+                    key={track.trackKey}
+                    className={`flex min-h-11 items-center gap-3 px-4 text-sm ${blocked ? "opacity-50" : ""}`}
                   >
-                    缓存
-                  </Button>
-                )}
-              </li>
-            );
-          })}
+                    {row.kind === "cached" ? (
+                      <button
+                        type="button"
+                        aria-label={`播放 ${track.title}`}
+                        onClick={() => playCached(index)}
+                        className="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left"
+                      >
+                        <span className="min-w-0 flex-1 truncate">{track.title}</span>
+                        <span className="shrink-0 text-xs text-ink-2">已缓存</span>
+                      </button>
+                    ) : (
+                      <div className="flex min-h-11 min-w-0 flex-1 items-center gap-3">
+                        <span className="min-w-0 flex-1 truncate">{track.title}</span>
+                        {blocked ? (
+                          <Badge tone="neutral">需联网</Badge>
+                        ) : row.kind === "caching" ? (
+                          <span className="shrink-0 text-xs text-ink-2">
+                            {row.total !== undefined && row.total > 0
+                              ? `${Math.floor((row.received / row.total) * 100)}%`
+                              : formatBytes(row.received)}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
+                    {row.kind === "cached" ? (
+                      <Button variant="plain" className="min-h-11 px-2 text-caption text-ink-2" onClick={() => void removeOne(track)}>
+                        删除
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="plain"
+                        className="min-h-11 px-2 text-caption"
+                        onClick={() => void cacheOne(track)}
+                        disabled={row.kind === "caching" || !online}
+                      >
+                        缓存
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </>

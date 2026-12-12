@@ -6,7 +6,7 @@ import {
 } from "@nexttimeplayer/shared";
 import { useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { githubAuth, tokenStorage } from "../lib/contribution/auth";
+import { githubAuth, githubClientId, tokenStorage } from "../lib/contribution/auth";
 import { getUpstreamEventFile } from "../lib/contribution/githubDirect";
 import {
   contributionPrBody,
@@ -20,7 +20,7 @@ import { submitSignedContribution } from "../lib/contribution/submitGithub";
 import { turnstileSiteKey } from "../lib/contribution/turnstile";
 import type { ContributionRow } from "../lib/db";
 import { useOnline } from "../lib/network";
-import { DeviceFlowConnect, type GithubSession } from "./DeviceFlowConnect";
+import type { GithubSession } from "./DeviceFlowConnect";
 import { DiffView } from "./DiffView";
 import { TurnstileWidget } from "./TurnstileWidget";
 import { Button } from "./ui/Button";
@@ -94,8 +94,9 @@ function Field({ id, label, children }: { id: string; label: string; children: R
 
 export function ContributionPanel({ event }: { event: EventRecord }) {
   const online = useOnline();
-  // 连接状态由 DeviceFlowConnect 通知；初始会话沿用已有令牌（旧版本连接过）
-  const [githubSession, setGithubSession] = useState<GithubSession | null>(() => {
+  const githubEnabled = githubClientId() !== null;
+  // 连接入口在设置页；这里沿用已有令牌决定是否走署名通道
+  const [githubSession] = useState<GithubSession | null>(() => {
     const token = tokenStorage.read();
     return token === null ? null : { token, login: null };
   });
@@ -278,7 +279,15 @@ export function ContributionPanel({ event }: { event: EventRecord }) {
       <h2 className="text-headline text-ink">贡献资料</h2>
       <p className="text-xs text-ink-2">发现资料有误或缺少现场视频？在这里提交修正，审核合并后将同步上线。</p>
       {!online ? <p className="text-sm text-danger">需要联网完成贡献</p> : null}
-      <DeviceFlowConnect online={online} onSessionChange={setGithubSession} />
+      {githubEnabled && githubSession === null ? (
+        <p className="text-xs text-ink-2">
+          未连接 GitHub 时走无账号代提交通道，可在{" "}
+          <Link to="/settings" className="text-accent-text">
+            设置页连接 GitHub
+          </Link>{" "}
+          以本人账户署名。
+        </p>
+      ) : null}
       <div className="flex gap-2" role="tablist">
         {tabButton("correction", "资料纠错")}
         {tabButton("video", "补充视频")}

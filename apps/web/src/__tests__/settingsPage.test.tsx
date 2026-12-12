@@ -194,6 +194,17 @@ it("groups settings into the five inset sections", async () => {
   }
 });
 
+it("shows the GitHub connection group once a client id is configured", async () => {
+  vi.stubEnv("VITE_GITHUB_CLIENT_ID", "client-123");
+  try {
+    renderSettings();
+    expect(await screen.findByRole("heading", { name: "GitHub 连接" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "连接 GitHub" })).toBeInTheDocument();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("shows the app version and commit in the about section", async () => {
   renderSettings();
   expect(await screen.findByText(new RegExp(`版本 v${__APP_VERSION__.replace(/\./g, "\\.")} · 提交 ${__COMMIT_SHA__}`))).toBeInTheDocument();
