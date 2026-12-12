@@ -120,6 +120,23 @@ function renderAt(path: string) {
 }
 
 describe("PlayerPage", () => {
+  it("keeps the desktop content column shrinkable to avoid horizontal overflow", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === "(min-width: 1024px)",
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      const { container } = renderAt("/player");
+      await screen.findByRole("heading", { name: "秋酿 (Live)" });
+      expect(container.querySelector("article > div.grid")?.className).toContain("minmax(0,1fr)");
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it("renders the current track, badge and queue", async () => {
     renderAt("/player");
     expect(await screen.findByRole("heading", { name: "秋酿 (Live)" })).toBeInTheDocument();

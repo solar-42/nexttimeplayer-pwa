@@ -108,7 +108,7 @@ export function PlayerPage() {
     <article className="space-y-8 player-enter">
       {backHeader}
       <span className="sr-only">{eventTitle}</span>
-      <div className={desktop ? "grid grid-cols-[320px_1fr] items-start gap-10" : "space-y-8"}>
+      <div className={desktop ? "grid grid-cols-[320px_minmax(0,1fr)] items-start gap-10" : "space-y-8"}>
         <div
           aria-hidden="true"
           className={`aspect-square rounded-2xl shadow-lg ${desktop ? "w-80" : "mx-auto w-[280px]"}`}
