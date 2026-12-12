@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { dedupeManifest } from "./sw/manifest";
 import { parseRangeHeader } from "./sw/range";
 
 declare const self: ServiceWorkerGlobalScope & {
@@ -10,7 +11,7 @@ const AUDIO_HOST = "offline.local";
 const AUDIO_PATH = "/audio/";
 const PRECACHE_PREFIX = "app-shell-";
 
-const MANIFEST = self.__WB_MANIFEST;
+const MANIFEST = dedupeManifest(self.__WB_MANIFEST);
 
 function buildId(): string {
   let sum = 0;
@@ -29,7 +30,8 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(PRECACHE);
-      await cache.addAll(MANIFEST.map((entry) => entry.url));
+      // 逐条缓存：任何单个资产失败只丢离线副本，不能让 addAll 的原子性拖垮整个 SW 安装
+      await Promise.allSettled(MANIFEST.map((entry) => cache.add(entry.url)));
     })(),
   );
 });
