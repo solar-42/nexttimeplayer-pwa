@@ -6,6 +6,7 @@ import {
   type BiliResolveResponse,
 } from "@nexttimeplayer/shared";
 import type { Hono } from "hono";
+import { audioPlaylist, HLS_INDEX_BYTES } from "./biliHls";
 import type { ApiEnv, AppBindings } from "./env";
 
 export interface BiliDeps {
@@ -435,15 +436,24 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     if (!CID_RE.test(cid)) return jsonError(400, "invalid_cid");
     if (q !== "high" && q !== "low") return jsonError(400, "invalid_q");
     const rangeHeader = c.req.header("range") ?? null;
+    const hls = c.req.query("hls");
     const chunkMode = c.req.query("chunk") === "1";
-    let chunk: { start: number; end: number } | null = null;
-    if (chunkMode) {
-      const parsed = rangeHeader === null ? null : CHUNK_RANGE_RE.exec(rangeHeader);
+    if (hls !== undefined && (chunkMode || (hls !== "1" && hls !== "part"))) return jsonError(400, "invalid_hls");
+    const expectedTotal = c.req.query("total");
+    const expectedRepresentation = c.req.query("representation");
+    if (hls === "part" && (
+      !/^\d{1,10}$/.test(expectedTotal ?? "") || !/^dash-(30280|30232|30216)$/.test(expectedRepresentation ?? "")
+    )) return jsonError(400, "invalid_hls_part");
+    let chunk: { start: number; end: number } | null = hls === "1" ? { start: 0, end: HLS_INDEX_BYTES - 1 } : null;
+    if (chunkMode || hls === "part") {
+      const chunkRange = hls === "part" ? `bytes=${c.req.query("part") ?? ""}` : rangeHeader;
+      const parsed = chunkRange === null ? null : CHUNK_RANGE_RE.exec(chunkRange);
       if (parsed === null) return jsonError(400, "invalid_range");
       const start = Number(parsed[1]);
       const end = Number(parsed[2]);
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return jsonError(400, "invalid_range");
-      if (end < start || end - start + 1 > AUDIO_CHUNK_MAX_BYTES) return jsonError(400, "invalid_range");
+      if (end < start || end - start + 1 > AUDIO_CHUNK_MAX_BYTES ||
+        (hls === "part" && end >= Number(expectedTotal))) return jsonError(400, "invalid_range");
       chunk = { start, end };
     }
     const range = chunkMode || c.req.query("full") === "1" ? null : rangeHeader;
@@ -457,6 +467,8 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     if (chunk !== null) {
       const { start, end } = chunk;
       let representation = first.representation;
+      if (hls === "1" && !representation.startsWith("dash-")) return jsonError(415, "hls_unsupported");
+      if (hls === "part" && representation !== expectedRepresentation) return jsonError(502, "audio_changed");
       const signal = c.req.raw.signal;
       let pickedChunk = await pickAudioChunk(first.urls, start, end, chunkMs, signal);
       if (pickedChunk.kind === "stale") {
@@ -464,10 +476,37 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
         const second = await resolveAudio(bvid, cid, q, api);
         if (second.kind !== "ok") return jsonError(502, "upstream_unavailable");
         representation = second.representation;
+        if (hls === "1" && !representation.startsWith("dash-")) return jsonError(415, "hls_unsupported");
+        if (hls === "part" && representation !== expectedRepresentation) return jsonError(502, "audio_changed");
         pickedChunk = await pickAudioChunk(second.urls, start, end, chunkMs, signal);
       }
       if (pickedChunk.kind !== "ok") return jsonError(502, "upstream_unavailable");
       const payload = pickedChunk.payload;
+      if (hls === "1") {
+        const partUrl = (partStart: number, partEnd: number): string => {
+          const params = new URLSearchParams({
+            bvid, cid, q, hls: "part", part: `${partStart}-${partEnd}`,
+            representation, total: String(payload.total),
+          });
+          return `/api/bili/stream?${params}`;
+        };
+        const playlist = audioPlaylist(payload.bytes, payload.total, AUDIO_CHUNK_MAX_BYTES, partUrl);
+        if (playlist === null) return jsonError(415, "hls_unsupported");
+        return new Response(playlist, {
+          headers: { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-store" },
+        });
+      }
+      if (hls === "part") {
+        if (payload.total !== Number(expectedTotal) || payload.bytes.byteLength !== end - start + 1) {
+          return jsonError(502, "audio_changed");
+        }
+        return new Response(payload.bytes, {
+          headers: {
+            "Content-Type": "audio/mp4", "Cache-Control": "no-store",
+            "Content-Length": String(payload.bytes.byteLength),
+          },
+        });
+      }
       const headers = new Headers();
       headers.set("Cache-Control", "no-store");
       headers.set("Accept-Ranges", "bytes");

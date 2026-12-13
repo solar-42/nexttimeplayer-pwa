@@ -772,3 +772,82 @@ describe("bili relay routing", () => {
     expect(((await res.json()) as { error: string }).error).toBe("upstream_unavailable");
   });
 });
+
+function indexedAudioFixture(): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(96);
+  const view = new DataView(bytes.buffer);
+  const box = (start: number, size: number, name: string): void => {
+    view.setUint32(start, size);
+    bytes.set(new TextEncoder().encode(name), start + 4);
+  };
+  box(0, 8, "ftyp");
+  box(8, 8, "moov");
+  box(16, 64, "sidx");
+  view.setUint8(24, 1);
+  view.setUint32(32, 48_000);
+  view.setUint16(54, 2);
+  view.setUint32(56, 8);
+  view.setUint32(60, 240_640);
+  view.setUint32(68, 8);
+  view.setUint32(72, 120_320);
+  box(80, 8, "moof");
+  box(88, 8, "moof");
+  return bytes;
+}
+
+describe("bili native HLS", () => {
+  const query = `${streamQuery}high&hls=1`;
+  function setup(fixture = indexedAudioFixture()) {
+    const { fetch: upstream, calls } = routedFetch([playurlRoute(), {
+      match: (url) => url === AUDIO_HIGH,
+      handle: (_u, init) => {
+        const range = (init?.headers as Record<string, string>).Range;
+        const bounds = /^bytes=(\d+)-(\d+)$/.exec(range ?? "");
+        if (!bounds) return new Response(null, { status: 416 });
+        const start = Number(bounds[1]);
+        const end = Math.min(Number(bounds[2]), fixture.length - 1);
+        return chunkResponse(start, [...fixture.subarray(start, end + 1)], fixture.length);
+      },
+    }]);
+    return { app: createApiApp({ fetchUpstream: upstream }), calls };
+  }
+
+  it("builds a VOD playlist from the index and serves each part with a small bounded upstream range", async () => {
+    const { app, calls } = setup();
+    const response = await app.request(query, { headers: { Range: "bytes=0-1" } });
+    expect(response.headers.get("content-type")).toContain("application/vnd.apple.mpegurl");
+    expect(response.status).toBe(200);
+    const manifest = await response.text();
+    expect(manifest).toContain("#EXT-X-PLAYLIST-TYPE:VOD");
+    expect(manifest).toContain("#EXT-X-TARGETDURATION:6");
+    expect(manifest).toContain("#EXTINF:5.013333,");
+    expect(manifest).toContain("#EXTINF:2.506667,");
+    expect(manifest).toContain("#EXT-X-ENDLIST");
+    const init = manifest.match(/#EXT-X-MAP:URI="([^"]+)"/)?.[1];
+    const segment = manifest.split("\n").find((line) => line.startsWith("/api/"));
+    expect(init).toBeDefined();
+    expect(segment).toBeDefined();
+    const initResponse = await app.request(init!);
+    expect(initResponse.status).toBe(200);
+    expect(await initResponse.arrayBuffer()).toEqual(indexedAudioFixture().slice(0, 16).buffer);
+    const segmentResponse = await app.request(segment!);
+    expect(segmentResponse.status).toBe(200);
+    expect(segmentResponse.headers.get("content-range")).toBeNull();
+    expect(await segmentResponse.arrayBuffer()).toEqual(indexedAudioFixture().slice(80, 88).buffer);
+    expect(calls.filter((c) => c.url === AUDIO_HIGH).map((c) => (c.init?.headers as Record<string, string>).Range))
+      .toEqual(["bytes=0-262143", "bytes=0-15", "bytes=80-87"]);
+  });
+
+  it("rejects an index whose ranges exceed the track and never returns a partial playlist", async () => {
+    const fixture = indexedAudioFixture();
+    new DataView(fixture.buffer).setUint32(56, 100);
+    const { app } = setup(fixture);
+    expect((await app.request(query)).status).toBe(415);
+  });
+
+  it("rejects a part when its expected total no longer matches upstream", async () => {
+    const { app } = setup();
+    const part = `${streamQuery}high&hls=part&part=80-87&total=97&representation=dash-30280`;
+    expect((await app.request(part)).status).toBe(502);
+  });
+});

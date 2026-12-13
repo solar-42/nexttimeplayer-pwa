@@ -626,6 +626,36 @@ function cachedMeta(cid: string): {
 }
 
 describe("WebKit 在线播放", () => {
+  it("uses native HLS on Safari and switches to direct playback when the playlist fails", async () => {
+    const restore = withUserAgent(IPHONE_UA);
+    const audio = getPlayerAudio();
+    vi.spyOn(audio, "canPlayType").mockImplementation((mime) =>
+      mime === "application/vnd.apple.mpegurl" ? "maybe" : "",
+    );
+    try {
+      await usePlayerStore.getState().playEvent(event, 0);
+      await vi.waitFor(() => expect(audio.src).toContain("q=high&hls=1"));
+      audio.dispatchEvent(new Event("error"));
+      await vi.waitFor(() => expect(audio.src).toMatch(/cid=222&q=high$/));
+      expect(cacheTrack).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  it("keeps direct streaming in desktop Chrome even if HLS is reported as playable", async () => {
+    const restore = withUserAgent("Mozilla/5.0 AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36");
+    const audio = getPlayerAudio();
+    vi.spyOn(audio, "canPlayType").mockReturnValue("maybe");
+    try {
+      await usePlayerStore.getState().playEvent(event, 0);
+      await vi.waitFor(() => expect(audio.src).toMatch(/cid=222&q=high$/));
+      expect(audio.src).not.toContain("hls=1");
+    } finally {
+      restore();
+    }
+  });
+
   it("starts the online stream immediately on WebKit without downloading the whole track first", async () => {
     const restore = withUserAgent(IPHONE_UA);
     try {

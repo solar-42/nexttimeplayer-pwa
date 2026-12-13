@@ -203,6 +203,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (get().currentIndex < 0) return;
     retried = false;
     streamFallback = false;
+    hlsFallback = false;
     set({ error: null });
     void loadCurrent();
   },
@@ -220,6 +221,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     lastEventRequest = null;
     retried = false;
     streamFallback = false;
+    hlsFallback = false;
     stopCurrentStream();
     recoveryPosition = null;
     loadToken += 1;
@@ -265,6 +267,7 @@ let autoCacheController: AbortController | null = null;
 let onlineTrack: Track | null = null;
 // 缓存条目被系统回收时换在线地址重试，仅对当前曲目生效
 let streamFallback = false;
+let hlsFallback = false;
 let recoveryPosition: number | null = null;
 
 const OFFLINE_ORIGIN = "https://offline.local/";
@@ -339,6 +342,23 @@ function bufferedEndOf(element: HTMLAudioElement): number {
   return ranges.end(ranges.length - 1);
 }
 
+function supportsNativeHls(): boolean {
+  const ua = navigator.userAgent;
+  const iOS = /iPad|iPhone|iPod|CriOS|FxiOS|EdgiOS/.test(ua);
+  const safari = /AppleWebKit\//.test(ua) && /Safari\//.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox/.test(ua);
+  return (iOS || safari) && audio.canPlayType("application/vnd.apple.mpegurl") !== "";
+}
+
+function fallbackFromHls(): boolean {
+  if (!audio.src.endsWith("&hls=1")) return false;
+  if (!hlsFallback) {
+    hlsFallback = true;
+    // 旧曲目播放位置不能覆盖尚未应用的恢复位置。
+    void loadCurrent(recoveryPosition ?? audio.currentTime);
+  }
+  return true;
+}
+
 function armWatchdog(token: number): void {
   clearWatchdog();
   let lastBufferedEnd = bufferedEndOf(audio);
@@ -359,6 +379,7 @@ function armWatchdog(token: number): void {
       return;
     }
     stalledTicks += 1;
+    if (fallbackFromHls()) return;
     if (stalledTicks === 1 && !retried && streamSrc) {
       retried = true;
       recoveryPosition = audio.currentTime;
@@ -425,6 +446,7 @@ async function loadCurrent(position = 0): Promise<void> {
     lastTrackKey = track.trackKey;
     retried = false;
     streamFallback = false;
+    hlsFallback = false;
   }
   const token = ++loadToken;
   stopCurrentStream();
@@ -441,9 +463,10 @@ async function loadCurrent(position = 0): Promise<void> {
   const useCache = cached !== undefined && !streamFallback;
   onlineTrack = useCache ? null : track;
   setStreamingTrack(onlineTrack);
+  const streamUrl = biliApi.streamUrl(track.bvid, track.cid, quality);
   audio.src = useCache
     ? audioCacheKey(track.bvid, track.cid)
-    : biliApi.streamUrl(track.bvid, track.cid, quality);
+    : streamUrl + (!hlsFallback && supportsNativeHls() ? "&hls=1" : "");
   audio.load();
   // 看门狗必须在 await play() 之前武装：流卡住时 play() 的 promise 可能永不结算，
   // 若在其后武装则看门狗永不触发，用户将一直停留在 loading
@@ -498,7 +521,7 @@ audio.addEventListener("playing", () => {
   usePlayerStore.setState({ loading: false });
 });
 audio.addEventListener("error", () => {
-  if (usePlayerStore.getState().currentIndex < 0) return;
+  if (usePlayerStore.getState().currentIndex < 0 || fallbackFromHls()) return;
   const src = audio.currentSrc || audio.src;
   if (!retried && src.startsWith(OFFLINE_ORIGIN)) {
     // 元数据还在但缓存条目可能已被系统回收（Safari 按存储压力清 Cache Storage）：换在线地址重试
