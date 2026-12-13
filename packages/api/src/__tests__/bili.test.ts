@@ -346,14 +346,14 @@ describe("bili stream chunk mode", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("buffers exactly one chunk and reports the actual returned range", async () => {
+  it("buffers the final short chunk and reports the validated range", async () => {
     const route: Route = {
       match: (u) => u === AUDIO_HIGH,
       handle: () =>
         new Response(new Uint8Array([1, 2, 3, 4, 5]), {
           status: 206,
           headers: {
-            "content-range": "bytes 0-4/12",
+            "content-range": "bytes 0-4/5",
             "content-length": "5",
             "content-type": "audio/mp4",
             "set-cookie": "sid=secret",
@@ -364,7 +364,7 @@ describe("bili stream chunk mode", () => {
     const app = createApiApp({ fetchUpstream: upstream });
     const res = await app.request(chunkQuery, { headers: { Range: "bytes=0-11" } });
     expect(res.status).toBe(206);
-    expect(res.headers.get("content-range")).toBe("bytes 0-4/12");
+    expect(res.headers.get("content-range")).toBe("bytes 0-4/5");
     expect(res.headers.get("content-length")).toBe("5");
     expect(res.headers.get("content-type")).toBe("audio/mp4");
     expect(res.headers.get("cache-control")).toBe("no-store");
@@ -439,6 +439,28 @@ describe("bili stream chunk mode", () => {
     const res = await app.request(chunkQuery, { headers: { Range: "bytes=0-4" } });
     expect(res.status).toBe(502);
     expect(((await res.json()) as { error: string }).error).toBe("upstream_unavailable");
+  });
+
+  it("does not switch quality tiers midway through one cached track", async () => {
+    const { fetch: upstream, calls } = routedFetch([
+      playurlRoute({ high: AUDIO_HIGH, low: AUDIO_LOW }),
+      audioRoute(AUDIO_HIGH, 500),
+      audioRoute(AUDIO_LOW, 206),
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    const res = await app.request(chunkQuery, { headers: { Range: "bytes=0-4" } });
+    expect(res.status).toBe(502);
+    expect(calls.some((call) => call.url === AUDIO_LOW)).toBe(false);
+  });
+
+  it("rejects a chunk response missing Content-Range", async () => {
+    const route: Route = {
+      match: (u) => u === AUDIO_HIGH,
+      handle: () => new Response(new Uint8Array([1, 2, 3]), { status: 206, headers: { "content-type": "audio/mp4" } }),
+    };
+    const { fetch: upstream } = routedFetch([playurlRoute(), route]);
+    const app = createApiApp({ fetchUpstream: upstream });
+    expect((await app.request(chunkQuery, { headers: { Range: "bytes=0-4" } })).status).toBe(502);
   });
 });
 

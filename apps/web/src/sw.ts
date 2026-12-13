@@ -1,15 +1,6 @@
 /// <reference lib="webworker" />
 import { dedupeManifest } from "./sw/manifest";
-import {
-  AudioFillController,
-  FILL_MAX_BYTES,
-  FILL_RETRY_MS,
-  FILL_WAIT_MS,
-  isWebKitLike,
-  offlineKeyFor,
-  parseStreamParams,
-  serveBlobResponse,
-} from "./sw/stream";
+import { serveBlobResponse } from "./sw/stream";
 
 declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<{ url: string; revision: string | null }>;
@@ -18,7 +9,6 @@ declare const self: ServiceWorkerGlobalScope & {
 const AUDIO_CACHE = "audio-v1";
 const AUDIO_HOST = "offline.local";
 const AUDIO_PATH = "/audio/";
-const STREAM_PATH = "/api/bili/stream";
 const PRECACHE_PREFIX = "app-shell-";
 
 const MANIFEST = dedupeManifest(self.__WB_MANIFEST);
@@ -64,50 +54,6 @@ self.addEventListener("message", (event) => {
   }
 });
 
-const filler = new AudioFillController({
-  fetchImpl: (url, init) => fetch(url, init),
-  openCache: () => caches.open(AUDIO_CACHE),
-  // 省流量模式绝不后台整段下载；Chromium 系才会暴露 connection，WebKit 无此 API 按允许处理
-  shouldFill: () => {
-    const connection = (self.navigator as WorkerNavigator & { connection?: { saveData?: boolean } }).connection;
-    return connection?.saveData !== true;
-  },
-  maxBytes: FILL_MAX_BYTES,
-  retryMs: FILL_RETRY_MS,
-});
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-
-async function handleStream(request: Request, url: URL): Promise<Response> {
-  const params = parseStreamParams(url);
-  if (params === null) return fetch(request);
-  // full=1 / chunk=1 是页面侧缓存下载请求，不是媒体拉流：直接透传，避免 SW 再起一次同曲填充
-  if (params.full || params.chunk) return fetch(request);
-  const key = offlineKeyFor(params.bvid, params.cid);
-  const cache = await caches.open(AUDIO_CACHE);
-  const cached = await cache.match(key);
-  if (cached !== undefined) {
-    return serveBlobResponse(request, await cached.blob(), cached.headers);
-  }
-  // WebKit 引擎先整段缓存再应答；等它落盘（上限 FILL_WAIT_MS），超时/失败才回退透传
-  if (isWebKitLike(self.navigator.userAgent)) {
-    filler.ensure(key, { bvid: params.bvid, cid: params.cid, quality: params.quality });
-  }
-  const pending = filler.pending(key);
-  if (pending !== undefined) {
-    await Promise.race([pending, delay(FILL_WAIT_MS)]);
-    const afterWait = await cache.match(key);
-    if (afterWait !== undefined) {
-      return serveBlobResponse(request, await afterWait.blob(), afterWait.headers);
-    }
-  }
-  return fetch(request);
-}
-
 async function handleAudio(request: Request, url: URL): Promise<Response> {
   const cache = await caches.open(AUDIO_CACHE);
   const cached = await cache.match(url.href);
@@ -152,10 +98,8 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(networkFirstNavigation(event.request));
     return;
   }
-  if (event.request.method === "GET" && url.origin === self.location.origin && url.pathname === STREAM_PATH) {
-    event.respondWith(handleStream(event.request, url));
-    return;
-  }
+  // 交由浏览器直接发送媒体 Range，请求不经过应用壳缓存。
+  if (url.origin === self.location.origin && url.pathname === "/api/bili/stream") return;
   if (event.request.method === "GET" && url.origin === self.location.origin) {
     event.respondWith(cacheFirstShell(event.request));
   }

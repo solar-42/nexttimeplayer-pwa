@@ -121,11 +121,11 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     return api;
   };
 
-  const audioCache = new Map<string, { urls: string[]; expiresAt: number }>();
+  const audioCache = new Map<string, { urls: string[]; expiresAt: number; representation: string }>();
   // B站 CDN 个别镜面对 CF 出口处于黑洞状态（首字节无限挂起），冷却期内排到候选末尾
   const badHosts = new Map<string, number>();
 
-  type AudioTarget = { kind: "ok"; urls: string[]; expiresAt: number } | { kind: "unsupported" } | { kind: "error" };
+  type AudioTarget = { kind: "ok"; urls: string[]; expiresAt: number; representation: string } | { kind: "unsupported" } | { kind: "error" };
 
   function hostOf(url: string): string {
     try {
@@ -180,11 +180,16 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
         urls.push(candidate);
       }
     };
+    let representation = "progressive";
+    // 锁定一种音质表示，只允许在该表示的 CDN 镜像间轮换。
     for (const id of QUALITY_PRIORITY[q]) {
       const hit = audio.find((a) => a.id === id);
       if (hit === undefined) continue;
       push(hit.baseUrl);
       for (const backup of hit.backupUrl ?? []) push(backup);
+      if (urls.length === 0) continue;
+      representation = `dash-${id}`;
+      break;
     }
     if (urls.length === 0) {
       const fallback = json.data.durl?.[0]?.url ?? null;
@@ -200,7 +205,7 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     }
     const firstUrl = urls[0];
     if (firstUrl === undefined) return { kind: "unsupported" };
-    const target = { urls, expiresAt: expiryOf(firstUrl) };
+    const target = { urls, expiresAt: expiryOf(firstUrl), representation };
     if (target.expiresAt > Date.now()) audioCache.set(key, target);
     return { kind: "ok", ...target };
   }
@@ -245,19 +250,22 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
 
   type ChunkPayload = {
     kind: "ok";
-    status: 200 | 206;
-    bytes: Uint8Array;
-    total: number | null;
-    contentType: string | null;
+    bytes: Uint8Array<ArrayBuffer>;
+    total: number;
+    contentType: string;
   };
   type ChunkFetchResult = ChunkPayload | { kind: "stale" } | { kind: "failed" };
   type ChunkPickResult = { kind: "ok"; payload: ChunkPayload } | { kind: "stale" } | { kind: "failed" };
 
   // 缓存下载分块：整块读完再返回，超时/短包/慢速镜像立即换候选重试，
   // 避免单条长连接占住整段下载、坏镜像拖死全局进度
-  async function fetchAudioChunk(url: string, start: number, end: number, timeoutMs: number): Promise<ChunkFetchResult> {
+  async function fetchAudioChunk(
+    url: string, start: number, end: number, timeoutMs: number, signal: AbortSignal,
+  ): Promise<ChunkFetchResult> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onAbort = (): void => controller.abort();
+    const timer = setTimeout(onAbort, timeoutMs);
+    signal.addEventListener("abort", onAbort, { once: true });
     try {
       const res = await fetchUpstream(url, {
         headers: { ...UPSTREAM_HEADERS, Range: `bytes=${start}-${end}` },
@@ -267,42 +275,72 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
         await res.body?.cancel().catch(() => undefined);
         return { kind: "stale" };
       }
-      if (res.status !== 200 && res.status !== 206) {
+      if (res.status !== 206) {
         await res.body?.cancel().catch(() => undefined);
         return { kind: "failed" };
       }
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      const contentType = res.headers.get("content-type");
-      if (bytes.byteLength === 0) return { kind: "failed" };
-      if (res.status === 200) {
-        // 部分 CDN 忽略 Range：仅整段返回可接受，且必须从 0 开始
-        if (start !== 0) return { kind: "failed" };
-        return { kind: "ok", status: 200, bytes, total: bytes.byteLength, contentType };
-      }
       const header = res.headers.get("content-range");
       const parsed = header === null ? null : CHUNK_CONTENT_RANGE_RE.exec(header);
-      if (parsed !== null) {
-        const rangeStart = Number(parsed[1]);
-        const rangeEnd = Number(parsed[2]);
-        if (rangeStart !== start || rangeEnd - rangeStart + 1 !== bytes.byteLength) return { kind: "failed" };
-        return { kind: "ok", status: 206, bytes, total: parsed[3] === "*" ? null : Number(parsed[3]), contentType };
+      if (parsed === null || parsed[3] === "*") {
+        await res.body?.cancel().catch(() => undefined);
+        return { kind: "failed" };
       }
-      return { kind: "ok", status: 206, bytes, total: null, contentType };
+      const rangeStart = Number(parsed[1]);
+      const rangeEnd = Number(parsed[2]);
+      const total = Number(parsed[3]);
+      const declaredLength = res.headers.get("content-length");
+      const span = rangeEnd - rangeStart + 1;
+      const contentType = res.headers.get("content-type");
+      if (
+        !Number.isSafeInteger(total) || total <= 0 || rangeStart !== start || rangeEnd < start ||
+        rangeEnd >= total || rangeEnd > end || (rangeEnd < end && rangeEnd !== total - 1) ||
+        (declaredLength !== null && Number(declaredLength) !== span) || !contentType
+      ) {
+        await res.body?.cancel().catch(() => undefined);
+        return { kind: "failed" };
+      }
+      const reader = res.body?.getReader();
+      if (!reader) return { kind: "failed" };
+      const bytes = new Uint8Array(span);
+      let received = 0;
+      let completed = false;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) {
+            completed = true;
+            break;
+          }
+          if (received + value.byteLength > span) return { kind: "failed" };
+          bytes.set(value, received);
+          received += value.byteLength;
+        }
+      } finally {
+        if (!completed) void reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+      if (received !== span) return { kind: "failed" };
+      return { kind: "ok", bytes, total, contentType };
     } catch {
       return { kind: "failed" };
     } finally {
       clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
     }
   }
 
-  async function pickAudioChunk(urls: string[], start: number, end: number, timeoutMs: number): Promise<ChunkPickResult> {
+  async function pickAudioChunk(
+    urls: string[], start: number, end: number, timeoutMs: number, signal: AbortSignal,
+  ): Promise<ChunkPickResult> {
     const triedHosts = new Set<string>();
     let stale = false;
     for (const url of orderCandidates(urls)) {
       const host = hostOf(url);
       if (triedHosts.has(host)) continue;
       triedHosts.add(host);
-      const result = await fetchAudioChunk(url, start, end, timeoutMs);
+      if (signal.aborted) return { kind: "failed" };
+      const result = await fetchAudioChunk(url, start, end, timeoutMs, signal);
+      if (signal.aborted) return { kind: "failed" };
       if (result.kind === "ok") {
         badHosts.delete(host);
         return { kind: "ok", payload: result };
@@ -418,12 +456,15 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
 
     if (chunk !== null) {
       const { start, end } = chunk;
-      let pickedChunk = await pickAudioChunk(first.urls, start, end, chunkMs);
+      let representation = first.representation;
+      const signal = c.req.raw.signal;
+      let pickedChunk = await pickAudioChunk(first.urls, start, end, chunkMs, signal);
       if (pickedChunk.kind === "stale") {
         audioCache.delete(`${bvid}:${cid}:${q}`);
         const second = await resolveAudio(bvid, cid, q, api);
         if (second.kind !== "ok") return jsonError(502, "upstream_unavailable");
-        pickedChunk = await pickAudioChunk(second.urls, start, end, chunkMs);
+        representation = second.representation;
+        pickedChunk = await pickAudioChunk(second.urls, start, end, chunkMs, signal);
       }
       if (pickedChunk.kind !== "ok") return jsonError(502, "upstream_unavailable");
       const payload = pickedChunk.payload;
@@ -431,12 +472,11 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
       headers.set("Cache-Control", "no-store");
       headers.set("Accept-Ranges", "bytes");
       headers.set("Content-Length", String(payload.bytes.byteLength));
-      if (payload.contentType !== null) headers.set("Content-Type", payload.contentType);
-      if (payload.status === 206) {
-        const actualEnd = start + payload.bytes.byteLength - 1;
-        headers.set("Content-Range", `bytes ${start}-${actualEnd}/${payload.total ?? "*"}`);
-      }
-      return new Response(payload.bytes, { status: payload.status, headers });
+      headers.set("Content-Type", payload.contentType);
+      headers.set("X-Audio-Representation", representation);
+      const actualEnd = start + payload.bytes.byteLength - 1;
+      headers.set("Content-Range", `bytes ${start}-${actualEnd}/${payload.total}`);
+      return new Response(payload.bytes, { status: 206, headers });
     }
 
     let picked = await pickAudio(first.urls, range, ttfbMs);

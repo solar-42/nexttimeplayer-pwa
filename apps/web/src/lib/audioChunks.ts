@@ -1,6 +1,7 @@
 export const AUDIO_CHUNK_BYTES = 2 * 1024 * 1024;
 export const AUDIO_CHUNK_TIMEOUT_MS = 30_000;
 export const AUDIO_CHUNK_ATTEMPTS = 3;
+export const AUDIO_CACHE_MAX_BYTES = 256 * 1024 * 1024;
 const RETRY_BASE_MS = 200;
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -14,7 +15,6 @@ export interface AudioChunkSource {
 export interface FetchAudioOptions {
   fetchImpl?: FetchLike;
   signal?: AbortSignal;
-  onProgress?: (receivedBytes: number, totalBytes: number | null) => void;
   chunkBytes?: number;
   chunkTimeoutMs?: number;
   attempts?: number;
@@ -22,11 +22,11 @@ export interface FetchAudioOptions {
   maxBytes?: number;
 }
 
-export interface FetchedAudio {
-  blob: Blob;
-  bytes: number;
+export interface AudioChunk {
+  bytes: Uint8Array<ArrayBuffer>;
+  total: number;
   type: string;
-  totalBytes: number | null;
+  representation: string | null;
 }
 
 export function chunkStreamUrl(source: AudioChunkSource): string {
@@ -66,14 +66,6 @@ function delay(ms: number, signal: AbortSignal | undefined): Promise<void> {
   });
 }
 
-interface ChunkData {
-  status: 200 | 206;
-  bytes: Uint8Array;
-  end: number;
-  total: number | null;
-  type: string | null;
-}
-
 function parseContentRange(value: string | null): { start: number; end: number; total: number | null } | null {
   if (value === null) return null;
   const match = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(value.trim());
@@ -93,7 +85,8 @@ async function readChunk(
   end: number,
   timeoutMs: number,
   signal: AbortSignal | undefined,
-): Promise<ChunkData> {
+  maxBytes: number | undefined,
+): Promise<AudioChunk> {
   throwIfAborted(signal);
   const controller = new AbortController();
   let timedOut = false;
@@ -106,31 +99,68 @@ async function readChunk(
   try {
     const res = await fetchImpl(url, { headers: { Range: `bytes=${offset}-${end}` }, signal: controller.signal });
     if (res.status === 200) {
-      if (offset !== 0) {
-        await res.body?.cancel().catch(() => undefined);
-        throw new Error("unexpected_full_body");
-      }
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      if (bytes.byteLength === 0) throw new Error("empty_audio_body");
-      return { status: 200, bytes, end: bytes.byteLength - 1, total: bytes.byteLength, type: res.headers.get("content-type") };
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error("unexpected_full_body");
     }
     if (res.status !== 206) {
       await res.body?.cancel().catch(() => undefined);
       throw new Error(`HTTP ${res.status}`);
     }
     const range = parseContentRange(res.headers.get("content-range"));
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.byteLength === 0) throw new Error("empty_audio_body");
-    // 本服务端的分块响应必带 Content-Range；缺失说明链路异常，宁可重试也不把短包当完整音频
-    if (range === null) throw new Error("chunk_range_missing");
-    if (range.start !== offset) throw new Error("chunk_range_mismatch");
-    if (range.end - range.start + 1 !== bytes.byteLength) throw new Error("chunk_short_body");
+    if (range === null) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error("chunk_range_missing");
+    }
+    if (range.total === null || !Number.isSafeInteger(range.total) || range.total <= 0) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error("chunk_total_missing");
+    }
+    if (maxBytes !== undefined && range.total > maxBytes) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error("audio_too_large");
+    }
+    const requestedLength = end - offset + 1;
+    const expectedLength = range.end - range.start + 1;
+    const contentLength = res.headers.get("content-length");
+    if (
+      range.start !== offset || range.end >= range.total || range.end > end ||
+      (range.end < end && range.end !== range.total - 1) || expectedLength <= 0 || expectedLength > requestedLength ||
+      (contentLength !== null && Number(contentLength) !== expectedLength)
+    ) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error("chunk_range_mismatch");
+    }
+    const type = res.headers.get("content-type");
+    if (!type) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error("chunk_content_type_missing");
+    }
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error("chunk_short_body");
+    const bytes = new Uint8Array(expectedLength);
+    let received = 0;
+    let completed = false;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          completed = true;
+          break;
+        }
+        if (received + value.byteLength > expectedLength) throw new Error("chunk_long_body");
+        bytes.set(value, received);
+        received += value.byteLength;
+      }
+    } finally {
+      if (!completed) void reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+    }
+    if (received !== expectedLength) throw new Error("chunk_short_body");
     return {
-      status: 206,
       bytes,
-      end: range.end,
       total: range.total,
-      type: res.headers.get("content-type"),
+      type,
+      representation: res.headers.get("x-audio-representation"),
     };
   } catch (err) {
     if (signal?.aborted === true) throw abortError();
@@ -142,57 +172,47 @@ async function readChunk(
   }
 }
 
-export async function fetchAudioBlob(source: AudioChunkSource, options: FetchAudioOptions = {}): Promise<FetchedAudio> {
+export async function* readAudioChunks(
+  source: AudioChunkSource,
+  options: FetchAudioOptions = {},
+): AsyncGenerator<AudioChunk, void> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const chunkBytes = Math.max(1, options.chunkBytes ?? AUDIO_CHUNK_BYTES);
   const timeoutMs = options.chunkTimeoutMs ?? AUDIO_CHUNK_TIMEOUT_MS;
   const attempts = Math.max(1, options.attempts ?? AUDIO_CHUNK_ATTEMPTS);
   const retryDelayMs = options.retryDelayMs ?? RETRY_BASE_MS;
   const url = chunkStreamUrl(source);
-  const parts: Uint8Array[] = [];
-  let received = 0;
-  let total: number | null = null;
-  let type = "application/octet-stream";
+  let expected: Pick<AudioChunk, "total" | "type" | "representation"> | undefined;
   let offset = 0;
 
-  for (;;) {
+  while (expected === undefined || offset < expected.total) {
     throwIfAborted(options.signal);
     const end = offset + chunkBytes - 1;
-    let chunk: ChunkData | null = null;
-    let lastError: unknown = null;
+    let chunk: AudioChunk | undefined;
+    let lastError: unknown;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
-        chunk = await readChunk(fetchImpl, url, offset, end, timeoutMs, options.signal);
+        const candidate = await readChunk(fetchImpl, url, offset, end, timeoutMs, options.signal, options.maxBytes);
+        if (expected !== undefined && (
+          candidate.total !== expected.total || candidate.type !== expected.type ||
+          candidate.representation !== expected.representation
+        )) throw new Error("chunk_representation_mismatch");
+        chunk = candidate;
         break;
       } catch (err) {
-        if (options.signal?.aborted === true) throw abortError();
+        throwIfAborted(options.signal);
+        if (err instanceof Error && err.message === "audio_too_large") throw err;
         lastError = err;
         if (attempt < attempts) await delay(retryDelayMs * attempt, options.signal);
       }
     }
-    if (chunk === null) {
+    if (chunk === undefined) {
       const reason = lastError instanceof Error && lastError.message !== "" ? `:${lastError.message}` : "";
       throw new Error(`audio_chunk_failed:${offset}${reason}`);
     }
-    if (chunk.type !== null && chunk.type !== "") type = chunk.type;
-    parts.push(chunk.bytes);
-    received += chunk.bytes.byteLength;
-    if (chunk.total !== null) total = chunk.total;
-    if (options.maxBytes !== undefined && (received > options.maxBytes || (total !== null && total > options.maxBytes))) {
-      throw new Error("audio_too_large");
-    }
-    options.onProgress?.(received, total);
-    if (chunk.status === 200) break;
-    const requested = end - offset + 1;
-    offset = chunk.end + 1;
-    if (total !== null) {
-      if (offset >= total) break;
-    } else if (chunk.bytes.byteLength < requested) {
-      // 没有总长度信息时，短块只能当作末尾
-      break;
-    }
+    throwIfAborted(options.signal);
+    expected ??= { total: chunk.total, type: chunk.type, representation: chunk.representation };
+    offset += chunk.bytes.byteLength;
+    yield chunk;
   }
-
-  const blob = new Blob(parts, { type });
-  return { blob, bytes: received, type, totalBytes: total };
 }

@@ -38,7 +38,7 @@ if (typeof globalThis.localStorage?.clear !== "function") {
 }
 
 // jsdom 没有 Cache Storage；SW 缓存逻辑依赖 caches.open/match/put/delete/keys。
-// 这里提供一份按名字分桶的内存实现，Response 以 clone 保存，行为与浏览器足够接近。
+// 这里提供一份按名字分桶的内存实现，完整消费响应体后原子提交缓存条目。
 class MemoryCache {
   private store = new Map<string, Response>();
 
@@ -49,7 +49,10 @@ class MemoryCache {
 
   async put(input: string | Request, response: Response): Promise<void> {
     const key = typeof input === "string" ? new URL(input, "https://ntp.test").href : input.url;
-    this.store.set(key, response.clone());
+    const body = response.body === null ? null : await response.arrayBuffer();
+    this.store.set(key, new Response(body, {
+      status: response.status, statusText: response.statusText, headers: response.headers,
+    }));
   }
 
   async delete(input: string | Request): Promise<boolean> {

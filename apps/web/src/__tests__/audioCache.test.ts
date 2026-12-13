@@ -8,6 +8,8 @@ import {
   deleteTrack,
   getCachedMeta,
   listCached,
+  setStreamingTrack,
+  PLAYBACK_HAS_PRIORITY,
   totalCachedBytes,
 } from "../lib/audioCache";
 import { db } from "../lib/db";
@@ -25,8 +27,8 @@ function rangeOf(init?: RequestInit): string {
   return (init?.headers as Record<string, string> | undefined)?.Range ?? "";
 }
 
-// 模拟 B站 音轨镜像：按请求起点返回下一段，chunkSize 控制每次实际返回的块大小
-function rangedServer(file: number[], chunkSize: number, seen: string[] = []): ReturnType<typeof vi.fn<typeof fetch>> {
+// 模拟 B站 音轨镜像，按请求范围返回对应字节。
+function rangedServer(file: number[], seen: string[] = []): ReturnType<typeof vi.fn<typeof fetch>> {
   return vi.fn<typeof fetch>(async (_url, init) => {
     const range = rangeOf(init);
     seen.push(range);
@@ -34,7 +36,7 @@ function rangedServer(file: number[], chunkSize: number, seen: string[] = []): R
     if (match === null) return new Response("bad range", { status: 416 });
     const start = Number(match[1]);
     if (start >= file.length) return new Response(null, { status: 416 });
-    const end = Math.min(Number(match[2]), start + chunkSize - 1, file.length - 1);
+    const end = Math.min(Number(match[2]), file.length - 1);
     const body = new Uint8Array(file.slice(start, end + 1));
     return new Response(new Blob([body]), {
       status: 206,
@@ -48,6 +50,7 @@ function rangedServer(file: number[], chunkSize: number, seen: string[] = []): R
 }
 
 beforeEach(async () => {
+  setStreamingTrack(null);
   await db.audioCache.clear();
   const names = await caches.keys();
   await Promise.all(names.map((name) => caches.delete(name)));
@@ -55,25 +58,41 @@ beforeEach(async () => {
 });
 
 describe("audioCache", () => {
-  it("downloads the track in sequential range chunks into Cache Storage", async () => {
-    const file = Array.from({ length: 12 }, (_, i) => i + 1);
-    const ranges: string[] = [];
-    const fetchImpl = rangedServer(file, 5, ranges);
-    const progress: Array<[number, number | null]> = [];
-    const meta = await cacheTrack(track, { fetchImpl, onProgress: (received, total) => progress.push([received, total]) });
-    expect(fetchImpl).toHaveBeenCalledWith("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=111&q=high&chunk=1", expect.anything());
-    expect(ranges).toEqual(["bytes=0-2097151", "bytes=5-2097156", "bytes=10-2097161"]);
-    expect(meta.bytes).toBe(12);
-    expect(progress).toEqual([
-      [5, 12],
-      [10, 12],
-      [12, 12],
-    ]);
+  it("streams a 185 MiB track in 93 ranges before committing metadata", async () => {
+    const total = 194_250_960;
     const cache = await caches.open(AUDIO_CACHE_NAME);
-    const hit = await cache.match(audioCacheKey("BV1Md4y1T7VW", "111"));
-    expect(hit).toBeDefined();
-    expect((await hit!.blob()).size).toBe(12);
-    expect((await getCachedMeta("BV1Md4y1T7VW", "111"))?.title).toBe("云烟成雨");
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      const match = /^bytes=(\d+)-(\d+)$/.exec(rangeOf(init));
+      if (!match) return new Response(null, { status: 416 });
+      const start = Number(match[1]);
+      const end = Math.min(Number(match[2]), total - 1);
+      return new Response(new Uint8Array(end - start + 1), {
+        status: 206,
+        headers: { "content-type": "video/mp4", "content-range": `bytes ${start}-${end}/${total}` },
+      });
+    });
+    let count = 0;
+    vi.spyOn(cache, "put").mockImplementation(async (_key, response) => {
+      expect(response.headers.get("content-type")).toBe("video/mp4");
+      expect(response.headers.get("content-length")).toBe(String(total));
+      expect(await getCachedMeta(track.bvid, track.cid)).toBeUndefined();
+      const reader = response.body!.getReader();
+      let bytes = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        count += 1;
+        expect(fetchImpl).toHaveBeenCalledTimes(count);
+      }
+      expect(bytes).toBe(total);
+    });
+    const onProgress = vi.fn();
+    const meta = await cacheTrack(track, { fetchImpl, onProgress });
+    expect(count).toBe(93);
+    expect(meta.bytes).toBe(total);
+    expect(onProgress).toHaveBeenLastCalledWith(total, total);
+    expect((await getCachedMeta(track.bvid, track.cid))?.bytes).toBe(total);
   });
 
   it("reuses an in-flight download for the same track", async () => {
@@ -86,6 +105,7 @@ describe("audioCache", () => {
     );
     const first = cacheTrack(track, { fetchImpl });
     const second = cacheTrack(track, { fetchImpl });
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
     resolveFetch(
       new Response(new Blob([new Uint8Array([9])]), {
         status: 206,
@@ -103,7 +123,7 @@ describe("audioCache", () => {
     expect(await listCached()).toEqual([]);
   });
 
-  it("uses the received byte count even when content-length lies", async () => {
+  it("rejects a conflicting content length", async () => {
     const fetchImpl = vi.fn<typeof fetch>(
       async () =>
         new Response(new Blob([new Uint8Array([1, 2, 3, 4])]), {
@@ -111,9 +131,66 @@ describe("audioCache", () => {
           headers: { "content-type": "audio/mp4", "content-length": "abc", "content-range": "bytes 0-3/4" },
         }),
     );
-    const meta = await cacheTrack(track, { fetchImpl });
-    expect(meta.bytes).toBe(4);
-    expect((await getCachedMeta(track.bvid, track.cid))?.bytes).toBe(4);
+    await expect(cacheTrack(track, { fetchImpl })).rejects.toThrow("chunk_range_mismatch");
+    expect(await getCachedMeta(track.bvid, track.cid)).toBeUndefined();
+  });
+
+  it("continues a shared task after one caller cancels", async () => {
+    const controller = new AbortController();
+    const fetchImpl = rangedServer([1, 2, 3]);
+    const first = cacheTrack(track, { fetchImpl, signal: controller.signal });
+    const second = cacheTrack(track, { fetchImpl });
+    controller.abort();
+    await expect(first).rejects.toMatchObject({ name: "AbortError" });
+    await expect(second).resolves.toMatchObject({ bytes: 3 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels a partial write and blocks another cache attempt while the same track streams", async () => {
+    const chunkSize = 2 * 1024 * 1024;
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      if (rangeOf(init) === "bytes=0-2097151") {
+        return new Response(new Uint8Array(chunkSize), {
+          status: 206,
+          headers: { "content-type": "audio/mp4", "content-range": `bytes 0-${chunkSize - 1}/${chunkSize + 1}` },
+        });
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      });
+    });
+    const result = cacheTrack(track, { fetchImpl });
+    const rejected = expect(result).rejects.toMatchObject({ message: PLAYBACK_HAS_PRIORITY });
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
+    setStreamingTrack(track);
+    await rejected;
+    const cache = await caches.open(AUDIO_CACHE_NAME);
+    expect(await cache.match(audioCacheKey(track.bvid, track.cid))).toBeUndefined();
+    expect(await getCachedMeta(track.bvid, track.cid)).toBeUndefined();
+    await expect(cacheTrack(track, { fetchImpl })).rejects.toMatchObject({ message: PLAYBACK_HAS_PRIORITY });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves no cache metadata if Cache Storage rejects the write", async () => {
+    const cache = await caches.open(AUDIO_CACHE_NAME);
+    vi.spyOn(cache, "put").mockRejectedValue(new DOMException("quota", "QuotaExceededError"));
+    await expect(cacheTrack(track, { fetchImpl: rangedServer([1, 2, 3]) }))
+      .rejects.toMatchObject({ name: "QuotaExceededError" });
+    expect(await cache.match(audioCacheKey(track.bvid, track.cid))).toBeUndefined();
+    expect(await getCachedMeta(track.bvid, track.cid)).toBeUndefined();
+  });
+
+  it("skips the write when the declared size exceeds the offline limit", async () => {
+    const cache = await caches.open(AUDIO_CACHE_NAME);
+    const put = vi.spyOn(cache, "put");
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, {
+      status: 206,
+      headers: { "content-type": "audio/mp4", "content-range": "bytes 0-2097151/268435457" },
+    }));
+    await expect(cacheTrack(track, { fetchImpl })).rejects.toThrow("audio_too_large");
+    expect(put).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(await getCachedMeta(track.bvid, track.cid)).toBeUndefined();
   });
 
   it("deletes the metadata row and the cache entry together", async () => {

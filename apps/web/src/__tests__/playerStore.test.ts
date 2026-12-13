@@ -166,24 +166,25 @@ describe("播放降级与 Media Session", () => {
     PLAYER_TIMINGS.watchdogMs = 15_000;
   });
 
-  it("falls back to a full download when the stream never produces data, and errors only if it fails", async () => {
+  it("retries the online stream and reports failure when it never produces data", async () => {
     PLAYER_TIMINGS.watchdogMs = 20;
     await usePlayerStore.getState().playEvent(event);
-    // 零字节首跳：不再赌转发流，直接整段下载兜底；下载拿不到缓存才报错
-    await vi.waitFor(() => expect(vi.mocked(cacheTrack)).toHaveBeenCalled());
+    // 卡顿重试在线 Range 流，不应另开整轨下载
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    expect(vi.mocked(cacheTrack)).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
   });
 
-  it("degrades to the fallback error when play() never settles and the download fails (stalled stream)", async () => {
+  it("reports a stalled stream even when play() never settles", async () => {
     PLAYER_TIMINGS.watchdogMs = 100;
     // 覆盖 beforeEach 的 play mock：流卡住时 play() 的 promise 永不结算
     vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(() => new Promise<void>(() => {}));
     await usePlayerStore.getState().playEvent(event);
-    // play() 挂起期间看门狗仍须已武装：到点后转整段下载兜底（此处下载无法产出缓存）
-    await vi.waitFor(() => expect(vi.mocked(cacheTrack)).toHaveBeenCalled());
+    // play() 挂起期间看门狗仍须已武装，重试一次后应失败且不启动整轨下载
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(vi.mocked(cacheTrack)).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
-    // 兜底失败前不应再对空流调用 play()（1 = 初次装载）
-    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2);
   });
 
   it("does not restart healthy playback when a late watchdog fires", async () => {
@@ -241,8 +242,8 @@ describe("播放降级与 Media Session", () => {
     getPlayerAudio().dispatchEvent(new Event("error"));
     await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2));
     getPlayerAudio().dispatchEvent(new Event("error"));
-    // 二次报错转整段下载兜底；下载也拿不到缓存才降级
-    await vi.waitFor(() => expect(vi.mocked(cacheTrack)).toHaveBeenCalled());
+    // 二次报错直接展示失败，不启动整轨下载
+    expect(vi.mocked(cacheTrack)).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
     usePlayerStore.getState().retry();
     expect(usePlayerStore.getState().error).toBeNull();
@@ -299,29 +300,39 @@ describe("播放降级与 Media Session", () => {
   });
 });
 
-describe("在线流卡死整段下载兜底", () => {
+describe("在线流卡死恢复", () => {
   afterEach(() => {
     PLAYER_TIMINGS.watchdogMs = 15_000;
   });
 
-  it("switches to the prefilled cache when the stream stalls with zero buffered data", async () => {
+  it("keeps the online source when the stream stalls with zero buffered data", async () => {
     PLAYER_TIMINGS.watchdogMs = 20;
-    vi.mocked(getCachedMeta)
-      .mockResolvedValueOnce(undefined) // 初次装载
-      .mockResolvedValueOnce(cachedMeta("222")) // 整段下载完成后的校验
-      .mockResolvedValueOnce(cachedMeta("222")); // 切缓存后的装载
     await usePlayerStore.getState().playEvent(event, 0);
-    await vi.waitFor(() =>
-      expect(getPlayerAudio().src).toContain("https://offline.local/audio/BV1Md4y1T7VW/222"),
-    );
-    expect(vi.mocked(cacheTrack)).toHaveBeenCalledWith(
-      expect.objectContaining({ bvid: "BV1Md4y1T7VW", cid: "222" }),
-      expect.objectContaining({ signal: expect.anything() }),
-    );
-    expect(usePlayerStore.getState().error).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    expect(getPlayerAudio().src).toContain("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=222");
+    expect(cacheTrack).not.toHaveBeenCalled();
   });
 
-  it("recovers through the full download when a mid-stream stall survives the reload retry", async () => {
+  it("restores the playhead after reloading a stalled online stream", async () => {
+    const audio = getPlayerAudio();
+    await usePlayerStore.getState().playEvent(event, 0);
+    await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
+    audio.dispatchEvent(new Event("canplay"));
+    PLAYER_TIMINGS.watchdogMs = 20;
+    audio.currentTime = 83;
+    const loadCalls = vi.mocked(audio.load).mock.calls.length;
+    vi.mocked(audio.load).mockImplementation(() => { audio.currentTime = 0; });
+    audio.dispatchEvent(new Event("waiting"));
+    await vi.waitFor(() => expect(audio.load).toHaveBeenCalledTimes(loadCalls + 1));
+    expect(audio.currentTime).toBe(0);
+    audio.dispatchEvent(new Event("loadedmetadata"));
+    expect(audio.currentTime).toBe(83);
+    audio.currentTime = 0;
+    audio.dispatchEvent(new Event("playing"));
+    expect(cacheTrack).not.toHaveBeenCalled();
+  });
+
+  it("fails a mid-stream stall after one online retry", async () => {
     PLAYER_TIMINGS.watchdogMs = 20;
     const audio = getPlayerAudio();
     // 缓冲停在中段不再增长，且已消耗过一次 audio.load() 重试预算
@@ -331,37 +342,24 @@ describe("在线流卡死整段下载兜底", () => {
       get: () => ({ length: 1, start: () => 0, end: () => 1 }) as unknown as TimeRanges,
     });
     try {
-      vi.mocked(getCachedMeta)
-        .mockResolvedValueOnce(undefined)
-        .mockResolvedValueOnce(cachedMeta("222"))
-        .mockResolvedValueOnce(cachedMeta("222"));
       await usePlayerStore.getState().playEvent(event, 0);
-      await vi.waitFor(() =>
-        expect(getPlayerAudio().src).toContain("https://offline.local/audio/BV1Md4y1T7VW/222"),
-      );
-      expect(vi.mocked(cacheTrack)).toHaveBeenCalled();
-      expect(usePlayerStore.getState().error).toBeNull();
+      await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
+      expect(getPlayerAudio().src).toContain("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=222");
+      expect(vi.mocked(cacheTrack)).not.toHaveBeenCalled();
     } finally {
       Reflect.deleteProperty(audio, "buffered");
       Reflect.deleteProperty(audio, "readyState");
     }
   });
 
-  it("switches to the full download after two media errors instead of failing", async () => {
-    vi.mocked(getCachedMeta)
-      .mockResolvedValueOnce(undefined) // 初次装载
-      .mockResolvedValueOnce(undefined) // 首次报错后的重载
-      .mockResolvedValueOnce(cachedMeta("222")) // 整段下载完成后的校验
-      .mockResolvedValueOnce(cachedMeta("222")); // 切缓存后的装载
+  it("reports failure after two media errors without starting a full download", async () => {
     await usePlayerStore.getState().playEvent(event, 0);
     await vi.waitFor(() => expect(getPlayerAudio().src).toContain("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=222"));
     getPlayerAudio().dispatchEvent(new Event("error"));
     await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2));
     getPlayerAudio().dispatchEvent(new Event("error"));
-    await vi.waitFor(() =>
-      expect(getPlayerAudio().src).toContain("https://offline.local/audio/BV1Md4y1T7VW/222"),
-    );
-    expect(usePlayerStore.getState().error).toBeNull();
+    await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
+    expect(cacheTrack).not.toHaveBeenCalled();
   });
 });
 
@@ -556,31 +554,43 @@ describe("playerStore 离线缓存", () => {
     );
   });
 
-  it("auto-caches the current track after the configured delay on Wi-Fi-like networks", async () => {
+  it.each([
+    { connection: { type: "wifi" }, enabled: true, resume: false, caches: true },
+    { connection: { type: "wifi" }, enabled: true, resume: true, caches: false },
+    { connection: { type: "wifi" }, enabled: false, resume: false, caches: false },
+    { connection: { type: "wifi", saveData: true }, enabled: true, resume: false, caches: false },
+    { connection: { type: "cellular" }, enabled: true, resume: false, caches: false },
+    { connection: undefined, enabled: true, resume: false, caches: false },
+  ])("applies the paused Wi-Fi auto-cache policy (%o)", async ({ connection, enabled, resume, caches }) => {
     const original = PLAYER_TIMINGS.autoCacheMs;
     PLAYER_TIMINGS.autoCacheMs = 20;
+    Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
+    const audio = getPlayerAudio();
+    let paused = false;
+    Object.defineProperty(audio, "paused", { configurable: true, get: () => paused });
     try {
+      await db.settings.put({ ...DEFAULT_SETTINGS, autoCacheOnWifi: enabled });
       await usePlayerStore.getState().playEvent(event, 0);
-      await vi.waitFor(() =>
-        expect(vi.mocked(cacheTrack)).toHaveBeenCalledWith(
-          expect.objectContaining({ bvid: "BV1Md4y1T7VW", cid: "222", eventId: event.id }),
-        ),
-      );
+      await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
+      vi.mocked(audio.pause).mockImplementation(() => { paused = true; });
+      audio.dispatchEvent(new Event("play"));
+      usePlayerStore.getState().toggle();
+      if (resume) usePlayerStore.getState().toggle();
+      if (caches) {
+        await vi.waitFor(() =>
+          expect(cacheTrack).toHaveBeenCalledWith(
+            expect.objectContaining({ bvid: "BV1Md4y1T7VW", cid: "222", eventId: event.id }),
+            expect.objectContaining({ signal: expect.anything() }),
+          ),
+        );
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 65));
+        expect(cacheTrack).not.toHaveBeenCalled();
+      }
     } finally {
       PLAYER_TIMINGS.autoCacheMs = original;
-    }
-  });
-
-  it("skips auto-cache when the Wi-Fi auto-cache setting is off", async () => {
-    await db.settings.put({ ...DEFAULT_SETTINGS, autoCacheOnWifi: false });
-    const original = PLAYER_TIMINGS.autoCacheMs;
-    PLAYER_TIMINGS.autoCacheMs = 20;
-    try {
-      await usePlayerStore.getState().playEvent(event, 0);
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(vi.mocked(cacheTrack)).not.toHaveBeenCalled();
-    } finally {
-      PLAYER_TIMINGS.autoCacheMs = original;
+      Reflect.deleteProperty(audio, "paused");
+      Reflect.deleteProperty(navigator, "connection");
     }
   });
 });
@@ -615,34 +625,42 @@ function cachedMeta(cid: string): {
   };
 }
 
-describe("playerStore WebKit 预取", () => {
-  it("prefills the whole track into cache before loading it on WebKit", async () => {
+describe("WebKit 在线播放", () => {
+  it("starts the online stream immediately on WebKit without downloading the whole track first", async () => {
     const restore = withUserAgent(IPHONE_UA);
     try {
-      vi.mocked(getCachedMeta).mockResolvedValueOnce(undefined).mockResolvedValueOnce(cachedMeta("222"));
+      vi.mocked(getCachedMeta).mockResolvedValue(undefined);
       await usePlayerStore.getState().playEvent(event, 0);
       await vi.waitFor(() =>
-        expect(getPlayerAudio().src).toContain("https://offline.local/audio/BV1Md4y1T7VW/222"),
+        expect(getPlayerAudio().src).toContain("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=222"),
       );
-      expect(vi.mocked(cacheTrack)).toHaveBeenCalledWith(
-        expect.objectContaining({ bvid: "BV1Md4y1T7VW", cid: "222" }),
-        expect.objectContaining({ signal: expect.anything() }),
-      );
+      expect(vi.mocked(cacheTrack)).not.toHaveBeenCalled();
     } finally {
       restore();
     }
   });
 
-  it("falls back to the online stream when the prefetch fails", async () => {
+  it("does not start a competing whole-track prefetch when the online stream is loading", async () => {
     const restore = withUserAgent(IPHONE_UA);
     try {
-      vi.mocked(cacheTrack).mockRejectedValueOnce(new Error("prefetch -> offline"));
-      vi.mocked(getCachedMeta).mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);
+      vi.mocked(getCachedMeta).mockResolvedValue(undefined);
       await usePlayerStore.getState().playEvent(event, 0);
       await vi.waitFor(() => expect(getPlayerAudio().src).toContain("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=222"));
+      expect(cacheTrack).not.toHaveBeenCalled();
     } finally {
       restore();
     }
+  });
+
+  it("shows loading feedback again when playback stalls after initial readiness", async () => {
+    await usePlayerStore.getState().playEvent(event, 0);
+    const audio = getPlayerAudio();
+    audio.dispatchEvent(new Event("canplay"));
+    expect(usePlayerStore.getState().loading).toBe(false);
+    audio.dispatchEvent(new Event("waiting"));
+    expect(usePlayerStore.getState().loading).toBe(true);
+    audio.dispatchEvent(new Event("playing"));
+    expect(usePlayerStore.getState().loading).toBe(false);
   });
 
   it("retries through the online stream when a cached entry is missing at play time", async () => {

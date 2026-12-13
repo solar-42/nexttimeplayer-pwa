@@ -1,7 +1,7 @@
 import { trackKeyOf, type EventRecord, type Track } from "@nexttimeplayer/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { audioCacheKey, cacheTrack, deleteTrack, listCached } from "../lib/audioCache";
+import { audioCacheKey, cacheTrack, deleteTrack, listCached, PLAYBACK_HAS_PRIORITY } from "../lib/audioCache";
 import { biliApi, isBilibiliUrl } from "../lib/bili";
 import { formatBytes } from "../lib/format";
 import { buildQueue, type BiliSource } from "../lib/matching";
@@ -13,7 +13,7 @@ import { Button } from "./ui/Button";
 type RowStatus =
   | { kind: "cached" }
   | { kind: "caching"; received: number; total?: number }
-  | { kind: "absent" };
+  | { kind: "absent"; message?: string };
 
 export function EventTracks({ event }: { event: EventRecord }) {
   const [tracks, setTracks] = useState<Track[] | null>(null);
@@ -52,6 +52,8 @@ export function EventTracks({ event }: { event: EventRecord }) {
         if (rows.length > 0) {
           setResolveError("未能解析在线曲目，仅显示已缓存曲目");
           setCachedOnly(true);
+          // 离线列表来自已缓存的记录，首屏即应提供播放和删除操作。
+          setStatus(Object.fromEntries(rows.map((row) => [row.key, { kind: "cached" }])));
           setTracks(
             rows.map((row, index) => ({
               trackKey: trackKeyOf(row.bvid, row.cid),
@@ -78,7 +80,7 @@ export function EventTracks({ event }: { event: EventRecord }) {
   }, [event, biliLinks]);
 
   useEffect(() => {
-    if (tracks === null || tracks.length === 0) return;
+    if (cachedOnly || tracks === null || tracks.length === 0) return;
     let cancelled = false;
     void listCached(event.id)
       .then((rows) => {
@@ -93,7 +95,7 @@ export function EventTracks({ event }: { event: EventRecord }) {
     return () => {
       cancelled = true;
     };
-  }, [event.id, tracks]);
+  }, [cachedOnly, event.id, tracks]);
 
   const cacheOne = async (track: Track) => {
     const key = audioCacheKey(track.bvid, track.cid);
@@ -107,8 +109,14 @@ export function EventTracks({ event }: { event: EventRecord }) {
         },
       );
       setStatus((prev) => ({ ...prev, [key]: { kind: "cached" } }));
-    } catch {
-      setStatus((prev) => ({ ...prev, [key]: { kind: "absent" } }));
+    } catch (error) {
+      let message = "缓存失败，请重试";
+      if (error instanceof Error || error instanceof DOMException) {
+        if (error.message === PLAYBACK_HAS_PRIORITY) message = "播放优先，暂停后可缓存";
+        else if (error.message === "audio_too_large") message = "音频超过 256 MiB，仍可在线播放";
+        else if (error.name === "QuotaExceededError") message = "设备存储空间不足";
+      }
+      setStatus((prev) => ({ ...prev, [key]: { kind: "absent", message } }));
     }
   };
 
@@ -192,6 +200,8 @@ export function EventTracks({ event }: { event: EventRecord }) {
                               ? `${Math.floor((row.received / row.total) * 100)}%`
                               : formatBytes(row.received)}
                           </span>
+                        ) : row.message !== undefined ? (
+                          <span role="status" className="shrink-0 text-xs text-ink-2">{row.message}</span>
                         ) : null}
                       </div>
                     )}

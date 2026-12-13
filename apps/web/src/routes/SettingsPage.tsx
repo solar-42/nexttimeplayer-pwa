@@ -373,15 +373,15 @@ export function SettingsPage() {
             <p className="text-footnote text-ink-2">还没有缓存任何音频。</p>
           )}
           <div className="flex min-h-11 items-center justify-between gap-3">
-            <span className="text-body text-ink">仅在 Wi-Fi 下自动缓存正在播放的曲目</span>
+            <span className="text-body text-ink">仅在 Wi-Fi 下自动缓存暂停的曲目</span>
             <Switch
               checked={autoCacheOnWifi}
               onChange={(checked) => void toggleAutoCache(checked)}
-              aria-label="仅在 Wi-Fi 下自动缓存正在播放的曲目"
+              aria-label="仅在 Wi-Fi 下自动缓存暂停的曲目"
             />
           </div>
           {cacheMessage !== null ? <p className="text-success">{cacheMessage}</p> : null}
-          <p className="text-footnote text-ink-2">离线缓存只存音频文件与曲目信息，不上传任何数据。</p>
+          <p className="text-footnote text-ink-2">暂停 10 秒后才开始自动缓存。浏览器无法确认 Wi-Fi 时，可手动缓存。</p>
         </div>
       </InsetGroup>
 

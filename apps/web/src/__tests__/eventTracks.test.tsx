@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventTracks } from "../components/EventTracks";
-import { audioCacheKey, cacheTrack, deleteTrack } from "../lib/audioCache";
+import { audioCacheKey, cacheTrack, deleteTrack, PLAYBACK_HAS_PRIORITY } from "../lib/audioCache";
 import { biliApi } from "../lib/bili";
 import { db } from "../lib/db";
 import { usePlayerStore } from "../lib/playerStore";
@@ -108,6 +108,16 @@ describe("EventTracks", () => {
     expect(await screen.findByText("已缓存")).toBeInTheDocument();
   });
 
+  it("shows why caching was interrupted and leaves the track available to retry", async () => {
+    vi.mocked(cacheTrack).mockRejectedValueOnce(new DOMException(PLAYBACK_HAS_PRIORITY, "AbortError"));
+    const user = userEvent.setup();
+    renderTracks();
+    const cacheButton = await screen.findByRole("button", { name: "缓存 秋酿" });
+    await user.click(cacheButton);
+    expect(await screen.findByText("播放优先，暂停后可缓存")).toBeInTheDocument();
+    expect(cacheButton).toBeEnabled();
+  });
+
   it("plays a cached track by clicking it and opens the player page", async () => {
     await db.audioCache.put({
       key: audioCacheKey("BV1Md4y1T7VW", "222"),
@@ -170,8 +180,8 @@ describe("EventTracks", () => {
     renderTracks();
     expect(await screen.findByText("未能解析在线曲目，仅显示已缓存曲目")).toBeInTheDocument();
     // 已缓存曲目仍可见、可删除（离线回退列表完全来自本地缓存）
-    expect(await screen.findByText("云烟成雨")).toBeInTheDocument();
-    expect(await screen.findByText("已缓存")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "播放 云烟成雨" })).toBeEnabled();
+    expect(screen.getByText("已缓存")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^删除 / }));
     await waitFor(() => expect(vi.mocked(deleteTrack)).toHaveBeenCalledWith(key));
     await waitFor(() => expect(screen.queryByText("云烟成雨")).not.toBeInTheDocument());

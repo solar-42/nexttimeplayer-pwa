@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { chunkStreamUrl, fetchAudioBlob } from "../lib/audioChunks";
+import { chunkStreamUrl, readAudioChunks, type AudioChunkSource, type FetchAudioOptions } from "../lib/audioChunks";
 
 const FILE = Array.from({ length: 12 }, (_, i) => i + 1);
 const SOURCE = { bvid: "BV1Md4y1T7VW", cid: "111" };
@@ -28,6 +28,25 @@ async function bytesOf(blob: Blob): Promise<number[]> {
   return [...new Uint8Array(await blob.arrayBuffer())];
 }
 
+interface TestOptions extends FetchAudioOptions {
+  onProgress?: (received: number, total: number) => void;
+}
+
+async function collectAudio(source: AudioChunkSource, options: TestOptions) {
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let bytes = 0;
+  let totalBytes = 0;
+  let type = "";
+  for await (const chunk of readAudioChunks(source, options)) {
+    parts.push(chunk.bytes);
+    bytes += chunk.bytes.length;
+    totalBytes = chunk.total;
+    type = chunk.type;
+    options.onProgress?.(bytes, totalBytes);
+  }
+  return { blob: new Blob(parts, { type }), bytes, totalBytes, type };
+}
+
 describe("chunkStreamUrl", () => {
   it("builds the chunk endpoint with the requested quality", () => {
     expect(chunkStreamUrl(SOURCE)).toBe("/api/bili/stream?bvid=BV1Md4y1T7VW&cid=111&q=high&chunk=1");
@@ -37,17 +56,18 @@ describe("chunkStreamUrl", () => {
   });
 });
 
-describe("fetchAudioBlob", () => {
+describe("readAudioChunks", () => {
   it("assembles sequential ranged chunks into one blob with progress and total", async () => {
     const fetchImpl = rangedFetch(FILE, 5);
     const progress: Array<[number, number | null]> = [];
-    const result = await fetchAudioBlob(SOURCE, {
+    const result = await collectAudio(SOURCE, {
       fetchImpl,
+      chunkBytes: 5,
       onProgress: (received, total) => progress.push([received, total]),
     });
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     const ranges = fetchImpl.mock.calls.map((call) => (call[1]?.headers as Record<string, string>).Range);
-    expect(ranges).toEqual(["bytes=0-2097151", "bytes=5-2097156", "bytes=10-2097161"]);
+    expect(ranges).toEqual(["bytes=0-4", "bytes=5-9", "bytes=10-14"]);
     expect(progress).toEqual([
       [5, 12],
       [10, 12],
@@ -64,19 +84,19 @@ describe("fetchAudioBlob", () => {
     let failures = 0;
     const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
       const range = rangeOf(init);
-      if (range === "bytes=5-2097156" && failures === 0) {
+      if (range === "bytes=5-9" && failures === 0) {
         failures += 1;
         throw new TypeError("network down");
       }
       return success(url, init);
     });
-    const result = await fetchAudioBlob(SOURCE, { fetchImpl, retryDelayMs: 1 });
+    const result = await collectAudio(SOURCE, { fetchImpl, retryDelayMs: 1, chunkBytes: 5 });
     expect(failures).toBe(1);
     expect(result.bytes).toBe(12);
     expect(await bytesOf(result.blob)).toEqual(FILE);
   });
 
-  it("accepts a plain 200 stream as the whole track when the cdn ignores ranges", async () => {
+  it("rejects a full response to a ranged chunk request", async () => {
     const fetchImpl = vi.fn<typeof fetch>(
       async () =>
         new Response(new Uint8Array(FILE), {
@@ -84,11 +104,8 @@ describe("fetchAudioBlob", () => {
           headers: { "content-type": "audio/mp4", "content-length": String(FILE.length) },
         }),
     );
-    const result = await fetchAudioBlob(SOURCE, { fetchImpl });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(result.bytes).toBe(12);
-    expect(result.totalBytes).toBe(12);
-    expect(await bytesOf(result.blob)).toEqual(FILE);
+    await expect(collectAudio(SOURCE, { fetchImpl })).rejects.toThrow("unexpected_full_body");
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
   it("retries a 206 response that lacks content-range instead of caching a partial body", async () => {
@@ -101,13 +118,13 @@ describe("fetchAudioBlob", () => {
       }
       return success(url, init);
     });
-    const result = await fetchAudioBlob(SOURCE, { fetchImpl, retryDelayMs: 1 });
+    const result = await collectAudio(SOURCE, { fetchImpl, retryDelayMs: 1, chunkBytes: 5 });
     expect(calls).toBe(4);
     expect(result.bytes).toBe(12);
     expect(await bytesOf(result.blob)).toEqual(FILE);
   });
 
-  it("treats a short chunk as the final one when the total is unknown", async () => {
+  it("rejects a short chunk when the total is unknown", async () => {
     const fetchImpl = vi.fn<typeof fetch>(
       async () =>
         new Response(new Uint8Array([1, 2, 3]), {
@@ -115,18 +132,14 @@ describe("fetchAudioBlob", () => {
           headers: { "content-type": "audio/mp4", "content-range": "bytes 0-2/*" },
         }),
     );
-    const result = await fetchAudioBlob(SOURCE, { fetchImpl });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(result.bytes).toBe(3);
-    expect(result.totalBytes).toBeNull();
-    expect(await bytesOf(result.blob)).toEqual([1, 2, 3]);
+    await expect(collectAudio(SOURCE, { fetchImpl, attempts: 1 })).rejects.toThrow("chunk_total_missing");
   });
 
   it("rejects immediately when the signal is already aborted", async () => {
     const controller = new AbortController();
     controller.abort();
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, { status: 206 }));
-    await expect(fetchAudioBlob(SOURCE, { fetchImpl, signal: controller.signal })).rejects.toMatchObject({
+    await expect(collectAudio(SOURCE, { fetchImpl, signal: controller.signal })).rejects.toMatchObject({
       name: "AbortError",
     });
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -140,14 +153,14 @@ describe("fetchAudioBlob", () => {
           init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
         }),
     );
-    const pending = fetchAudioBlob(SOURCE, { fetchImpl, signal: controller.signal });
+    const pending = collectAudio(SOURCE, { fetchImpl, signal: controller.signal });
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });
 
   it("fails after exhausting the per-chunk attempts", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response("boom", { status: 502 }));
-    await expect(fetchAudioBlob(SOURCE, { fetchImpl, attempts: 2, retryDelayMs: 1 })).rejects.toThrow(
+    await expect(collectAudio(SOURCE, { fetchImpl, attempts: 2, retryDelayMs: 1 })).rejects.toThrow(
       "audio_chunk_failed:0",
     );
     expect(fetchImpl).toHaveBeenCalledTimes(2);
@@ -155,6 +168,54 @@ describe("fetchAudioBlob", () => {
 
   it("throws audio_too_large when the declared total exceeds the cap", async () => {
     const fetchImpl = rangedFetch(FILE, 5);
-    await expect(fetchAudioBlob(SOURCE, { fetchImpl, maxBytes: 5 })).rejects.toThrow("audio_too_large");
+    await expect(collectAudio(SOURCE, { fetchImpl, chunkBytes: 5, maxBytes: 5 })).rejects.toThrow("audio_too_large");
+  });
+
+  it.each([
+    { "content-range": "bytes 1-1/11" },
+    { "content-type": "audio/mpeg" },
+    { "x-audio-representation": "dash-30232" },
+  ])("rejects a representation change (%o)", async (change) => {
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      const start = Number(rangeOf(init).match(/bytes=(\d+)/)?.[1]);
+      const headers = new Headers({
+        "content-type": "audio/mp4",
+        "content-range": `bytes ${start}-${start}/10`,
+        "x-audio-representation": "dash-30280",
+      });
+      if (start > 0) {
+        for (const [key, value] of Object.entries(change)) if (value !== undefined) headers.set(key, value);
+      }
+      return new Response(new Uint8Array([start]), { status: 206, headers });
+    });
+    await expect(collectAudio(SOURCE, { fetchImpl, chunkBytes: 1, attempts: 1 })).rejects.toThrow(
+      "chunk_representation_mismatch",
+    );
+  });
+
+  it("streams a 185 MiB track to the cache writer in bounded ranges", async () => {
+    const total = 194_250_960;
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      const match = rangeOf(init).match(/bytes=(\d+)-(\d+)/);
+      if (!match) return new Response(null, { status: 416 });
+      const start = Number(match[1]);
+      const end = Math.min(Number(match[2]), total - 1);
+      const bytes = new Uint8Array(end - start + 1);
+      return new Response(bytes, {
+        status: 206,
+        headers: { "content-type": "video/mp4", "content-range": `bytes ${start}-${end}/${total}` },
+      });
+    });
+    const chunks: number[] = [];
+    let received = 0;
+    for await (const chunk of readAudioChunks(SOURCE, { fetchImpl, maxBytes: 256 * 1024 * 1024 })) {
+      expect(fetchImpl).toHaveBeenCalledTimes(chunks.length + 1);
+      chunks.push(chunk.bytes.byteLength);
+      received += chunk.bytes.byteLength;
+    }
+    expect(received).toBe(total);
+    expect(fetchImpl).toHaveBeenCalledTimes(93);
+    expect(chunks[0]).toBe(2 * 1024 * 1024);
+    expect(chunks.at(-1)).toBe(total % (2 * 1024 * 1024));
   });
 });
