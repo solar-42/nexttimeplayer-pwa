@@ -61,7 +61,8 @@ export function EventsPage() {
 
   const header = (
     <PageHeader
-      title="时间轴"
+      title="现场"
+      subtitle="祝大家都能见到想见的人"
       actions={
         <FilterBar
           years={options.years}

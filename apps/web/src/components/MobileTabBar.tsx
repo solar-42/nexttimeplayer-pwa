@@ -3,8 +3,8 @@ import { NavLink } from "react-router";
 import { Gearshape, HandRaised, House, MusicNoteList, type IconProps } from "./icons";
 
 const ITEMS: Array<{ to: string; label: string; icon: (props: IconProps) => ReactElement }> = [
-  { to: "/", label: "首页", icon: House },
-  { to: "/events", label: "时间轴", icon: MusicNoteList },
+  { to: "/", label: "回忆", icon: House },
+  { to: "/events", label: "现场", icon: MusicNoteList },
   { to: "/me/contributions", label: "贡献", icon: HandRaised },
   { to: "/settings", label: "设置", icon: Gearshape },
 ];

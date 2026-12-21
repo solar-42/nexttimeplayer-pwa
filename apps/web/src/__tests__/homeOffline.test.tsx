@@ -25,7 +25,7 @@ describe("HomePage 离线首屏", () => {
 describe("HomePage 标题与安装横幅", () => {
   it("页面标题统一为「首页」，品牌名由外壳品牌头承担", () => {
     render(<HomePage />);
-    expect(screen.getByRole("heading", { name: "首页" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "回忆" })).toBeInTheDocument();
     expect(screen.queryByText("NextTimePlayer")).toBeNull();
   });
 

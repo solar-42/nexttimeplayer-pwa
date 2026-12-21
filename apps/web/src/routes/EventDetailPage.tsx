@@ -63,11 +63,11 @@ function EventDetail({ event }: { event: EventRecord }) {
     <div>
       <Link to="/events" className="inline-flex items-center gap-0.5 text-subhead text-accent-text">
         <ChevronLeft size={17} />
-        时间轴
+        现场
       </Link>
     </div>
   ) : (
-    <NavBar back={{ to: "/events", label: "时间轴" }} />
+    <NavBar back={{ to: "/events", label: "现场" }} />
   );
 
   return (

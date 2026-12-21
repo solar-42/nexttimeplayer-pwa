@@ -10,9 +10,9 @@ describe("app shell", () => {
         <AppRoutes />
       </MemoryRouter>,
     );
-    expect(await screen.findByRole("heading", { name: "首页" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "回忆" })).toBeInTheDocument();
     expect(screen.getByText("NextTimePlayer")).toBeInTheDocument();
-    for (const name of ["首页", "时间轴", "贡献", "设置"]) {
+    for (const name of ["回忆", "现场", "贡献", "设置"]) {
       expect(screen.getByRole("link", { name })).toBeInTheDocument();
     }
     expect(await screen.findByLabelText("搜索演出")).toBeInTheDocument();

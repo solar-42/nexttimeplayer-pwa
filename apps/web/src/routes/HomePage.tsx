@@ -42,7 +42,8 @@ export function HomePage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="首页"
+        title="回忆"
+        subtitle="由于时间与地域的关系，我们再见不会超过三十次"
         actions={
           <div className="w-full lg:w-[300px]">
             <SearchField value={query} onChange={setQuery} />

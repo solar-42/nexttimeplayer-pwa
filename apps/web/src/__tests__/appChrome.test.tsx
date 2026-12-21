@@ -68,10 +68,10 @@ describe("AppChrome 响应式外壳", () => {
     expect(nav).toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "侧边栏" })).toBeNull();
     expect(screen.getByTestId("mobile-tab-bar")).toContainElement(
-      screen.getByRole("link", { name: "首页" }),
+      screen.getByRole("link", { name: "回忆" }),
     );
-    expect(screen.getByRole("link", { name: "首页" })).toHaveAttribute("aria-current", "page");
-    const links = ["首页", "时间轴", "贡献", "设置"];
+    expect(screen.getByRole("link", { name: "回忆" })).toHaveAttribute("aria-current", "page");
+    const links = ["回忆", "现场", "贡献", "设置"];
     for (const name of links) {
       expect(screen.getByRole("link", { name })).toBeInTheDocument();
     }
@@ -83,7 +83,7 @@ describe("AppChrome 响应式外壳", () => {
     expect(await screen.findByRole("complementary", { name: "侧边栏" })).toBeInTheDocument();
     expect(screen.queryByTestId("mobile-tab-bar")).toBeNull();
     expect(screen.getAllByRole("navigation", { name: "主导航" })).toHaveLength(1);
-    expect(screen.getByRole("link", { name: "时间轴" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "现场" })).toHaveAttribute("aria-current", "page");
   });
 
   it("keeps MiniPlayer between main and the tab bar in DOM order", async () => {
