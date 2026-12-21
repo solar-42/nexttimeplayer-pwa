@@ -319,17 +319,24 @@ describe("在线流卡死恢复", () => {
     await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
     audio.dispatchEvent(new Event("canplay"));
     PLAYER_TIMINGS.watchdogMs = 20;
+    // canplay 后看门狗转入 currentTime 卡死监测：缩短其时序并模拟播放意图
+    PLAYER_TIMINGS.stallMs = 20;
+    PLAYER_TIMINGS.stallCheckMs = 10;
+    Object.defineProperty(audio, "paused", { configurable: true, get: () => false });
     audio.currentTime = 83;
     const loadCalls = vi.mocked(audio.load).mock.calls.length;
     vi.mocked(audio.load).mockImplementation(() => { audio.currentTime = 0; });
     audio.dispatchEvent(new Event("waiting"));
-    await vi.waitFor(() => expect(audio.load).toHaveBeenCalledTimes(loadCalls + 1));
+    await vi.waitFor(() => expect(vi.mocked(audio.load).mock.calls.length).toBeGreaterThan(loadCalls));
     expect(audio.currentTime).toBe(0);
     audio.dispatchEvent(new Event("loadedmetadata"));
     expect(audio.currentTime).toBe(83);
     audio.currentTime = 0;
     audio.dispatchEvent(new Event("playing"));
     expect(cacheTrack).not.toHaveBeenCalled();
+    Reflect.deleteProperty(audio, "paused");
+    PLAYER_TIMINGS.stallMs = 8_000;
+    PLAYER_TIMINGS.stallCheckMs = 1_000;
   });
 
   it("fails a mid-stream stall after one online retry", async () => {
@@ -711,6 +718,99 @@ describe("WebKit 在线播放", () => {
     } finally {
       vi.mocked(getCachedMeta).mockResolvedValue(undefined);
       restore();
+    }
+  });
+});
+
+describe("currentTime 卡死自愈", () => {
+  afterEach(() => {
+    PLAYER_TIMINGS.watchdogMs = 15_000;
+    PLAYER_TIMINGS.stallMs = 8_000;
+    PLAYER_TIMINGS.stallCheckMs = 1_000;
+  });
+
+  async function startPlaying(): Promise<HTMLAudioElement> {
+    PLAYER_TIMINGS.stallMs = 60;
+    PLAYER_TIMINGS.stallCheckMs = 10;
+    const audio = getPlayerAudio();
+    let paused = true;
+    Object.defineProperty(audio, "paused", { configurable: true, get: () => paused });
+    vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(async () => {
+      paused = false;
+    });
+    vi.mocked(HTMLMediaElement.prototype.pause).mockImplementation(() => {
+      paused = true;
+    });
+    await usePlayerStore.getState().playEvent(event, 0);
+    await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
+    audio.dispatchEvent(new Event("canplay"));
+    audio.dispatchEvent(new Event("playing"));
+    return audio;
+  }
+
+  it("reconnects when currentTime stops advancing after canplay", async () => {
+    const audio = await startPlaying();
+    try {
+      const playCalls = vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length;
+      // currentTime 停在 0 不动（缓冲在涨也照样判）：约 stallMs 后清 src 重连
+      await vi.waitFor(
+        () => expect(vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length).toBeGreaterThan(playCalls),
+        { timeout: 2_000 },
+      );
+      await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
+      expect(usePlayerStore.getState().error).toBeNull();
+    } finally {
+      Reflect.deleteProperty(audio, "paused");
+    }
+  });
+
+  it("does not trigger while currentTime keeps advancing", async () => {
+    const audio = await startPlaying();
+    try {
+      const playCalls = vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length;
+      const timer = setInterval(() => {
+        audio.currentTime += 0.5;
+      }, 15);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      clearInterval(timer);
+      expect(vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length).toBe(playCalls);
+      expect(usePlayerStore.getState().error).toBeNull();
+      audio.currentTime = 0;
+    } finally {
+      Reflect.deleteProperty(audio, "paused");
+    }
+  });
+
+  it("does not trigger while paused", async () => {
+    const audio = await startPlaying();
+    try {
+      usePlayerStore.getState().toggle();
+      const playCalls = vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length).toBe(playCalls);
+      expect(usePlayerStore.getState().error).toBeNull();
+    } finally {
+      Reflect.deleteProperty(audio, "paused");
+    }
+  });
+
+  it("falls back to chunk cache on the second stall, then fails on the third", async () => {
+    const audio = await startPlaying();
+    try {
+      // 第一级：重连
+      await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      // 重连后再次 canplay 但位置仍不动 → 第二级分块整轨缓存
+      audio.dispatchEvent(new Event("canplay"));
+      audio.dispatchEvent(new Event("playing"));
+      await vi.waitFor(() => expect(cacheTrack).toHaveBeenCalled(), { timeout: 2_000 });
+      // 缓存完成重装后第三次卡死 → 报错收尾
+      await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
+      audio.dispatchEvent(new Event("canplay"));
+      audio.dispatchEvent(new Event("playing"));
+      await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"), { timeout: 2_000 });
+    } finally {
+      Reflect.deleteProperty(audio, "paused");
     }
   });
 });

@@ -191,6 +191,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   seek(seconds) {
+    // seek 恢复期 currentTime 本就不前进，重置卡死计时避免误杀
+    notePositionProgress();
     const { duration } = get();
     const limit = Number.isFinite(duration) && duration > 0 ? duration : audio.duration;
     if (!Number.isFinite(limit) || limit <= 0) {
@@ -203,6 +205,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   retry() {
     if (get().currentIndex < 0) return;
     retried = false;
+    stallRecoveries = 0;
     streamFallback = false;
     hlsFallback = false;
     set({ error: null });
@@ -221,6 +224,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     lastTrackKey = null;
     lastEventRequest = null;
     retried = false;
+    stallRecoveries = 0;
     streamFallback = false;
     hlsFallback = false;
     stopCurrentStream();
@@ -256,7 +260,14 @@ export function getPlayerAudio(): HTMLAudioElement {
 const FALLBACK_HINT = "部分网络或地区可能无法访问，去 B站 看原视频";
 
 // 导出仅供测试缩短 15s 时序
-export const PLAYER_TIMINGS = { watchdogMs: 15_000, autoCacheMs: 10_000 };
+export const PLAYER_TIMINGS = {
+  watchdogMs: 15_000,
+  autoCacheMs: 10_000,
+  // currentTime 卡死检测：播放意图下位置连续 stallMs 不前进判定卡死，
+  // 每 stallCheckMs 检查一次（与初始缓冲看门狗共用同一只定时器）
+  stallMs: 8_000,
+  stallCheckMs: 1_000,
+};
 
 let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
 let loadToken = 0;
@@ -271,6 +282,18 @@ let streamFallback = false;
 let hlsFallback = false;
 let recoveryPosition: number | null = null;
 let lastQuality: "high" | "low" = "high";
+// 卡死自愈状态：canplaySeen 后才启用 currentTime 检测（首播慢由初始看门狗管），
+// stallRecoveries 为当前曲目已用掉的自愈阶梯级数，换曲/手动重试时清零
+let canplaySeen = false;
+let stallRecoveries = 0;
+let lastProgressPosition = 0;
+let lastProgressAt = 0;
+let stallCacheController: AbortController | null = null;
+
+function notePositionProgress(): void {
+  lastProgressPosition = audio.currentTime;
+  lastProgressAt = Date.now();
+}
 
 const OFFLINE_ORIGIN = "https://offline.local/";
 
@@ -293,6 +316,8 @@ function clearAutoCache(): void {
 function stopCurrentStream(): void {
   clearWatchdog();
   clearAutoCache();
+  stallCacheController?.abort();
+  stallCacheController = null;
   onlineTrack = null;
   setStreamingTrack(null);
 }
@@ -300,6 +325,8 @@ function stopCurrentStream(): void {
 function resumePlayback(): void {
   const token = loadToken;
   clearAutoCache();
+  notePositionProgress();
+  armWatchdog(token);
   setStreamingTrack(onlineTrack);
   void audio.play().catch(() => {
     if (token === loadToken && audio.paused) setStreamingTrack(null);
@@ -309,6 +336,8 @@ function resumePlayback(): void {
 function pausePlayback(): void {
   audio.pause();
   clearWatchdog();
+  stallCacheController?.abort();
+  stallCacheController = null;
   setStreamingTrack(null);
   usePlayerStore.setState({ playing: false, loading: false });
   clearAutoCache();
@@ -354,6 +383,55 @@ function fallbackFromHls(): boolean {
   return true;
 }
 
+// 卡死自愈阶梯：1) 清 src 重连同一流（重建媒体管线连接）
+// 2) 分块整轨缓存后走离线缓存播放（绕开渐进式管线；离线源卡死则反向切在线）
+// 3) failPlayback。HLS 源第一级先降级渐进式流。
+function recoverFromStall(token: number): void {
+  const position = audio.currentTime;
+  const src = audio.currentSrc || audio.src;
+  stallRecoveries += 1;
+  if (stallRecoveries === 1) {
+    if (fallbackFromHls()) return;
+    recoveryPosition = position > 0 ? position : null;
+    audio.removeAttribute("src");
+    audio.load();
+    void loadCurrent(position);
+    return;
+  }
+  if (stallRecoveries === 2) {
+    if (src.startsWith(OFFLINE_ORIGIN)) {
+      streamFallback = true;
+      void loadCurrent(position);
+      return;
+    }
+    const state = usePlayerStore.getState();
+    const track = state.queue[state.currentIndex];
+    if (track === undefined) {
+      failPlayback();
+      return;
+    }
+    usePlayerStore.setState({ loading: true });
+    const controller = new AbortController();
+    stallCacheController = controller;
+    void cacheTrack(track, { signal: controller.signal })
+      .then(() => {
+        if (token !== loadToken || controller.signal.aborted) return;
+        void loadCurrent(position);
+      })
+      .catch(() => {
+        if (token !== loadToken || controller.signal.aborted) return;
+        // 分块缓存也失败：带 cache-bust 语义重连一次（loadCurrent 重新解析流地址），
+        // 再卡死由下一级 failPlayback 收尾
+        void loadCurrent(position);
+      })
+      .finally(() => {
+        if (stallCacheController === controller) stallCacheController = null;
+      });
+    return;
+  }
+  failPlayback();
+}
+
 function armWatchdog(token: number): void {
   clearWatchdog();
   let lastBufferedEnd = bufferedEndOf(audio);
@@ -361,6 +439,20 @@ function armWatchdog(token: number): void {
   const tick = (): void => {
     watchdogTimer = null;
     if (token !== loadToken) return;
+    const now = Date.now();
+    // currentTime 卡死检测：已 canplay、播放意图下位置连续 stallMs 不前进。
+    // 缓冲在涨也照样判（Chrome 管线卡死正是数据进了、位置不动）；
+    // 暂停/ended/seek 恢复期由 paused 与 notePositionProgress 排除。
+    if (canplaySeen && !audio.paused && !audio.ended) {
+      if (Math.abs(audio.currentTime - lastProgressPosition) > 0.05) {
+        notePositionProgress();
+      } else if (now - lastProgressAt >= PLAYER_TIMINGS.stallMs) {
+        recoverFromStall(token);
+        return;
+      }
+      watchdogTimer = setTimeout(tick, PLAYER_TIMINGS.stallCheckMs);
+      return;
+    }
     // 数据已就绪（canplay 早于武装时清理落空，或清理与时序竞争）不得重启健康播放
     if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
     // Safari 逐段拉流每段都有 TTFB：只要缓冲还在增长就说明流仍在推进，重新计时而不是判死
@@ -391,7 +483,10 @@ function armWatchdog(token: number): void {
     }
     watchdogTimer = setTimeout(tick, PLAYER_TIMINGS.watchdogMs);
   };
-  watchdogTimer = setTimeout(tick, PLAYER_TIMINGS.watchdogMs);
+  watchdogTimer = setTimeout(
+    tick,
+    canplaySeen ? PLAYER_TIMINGS.stallCheckMs : PLAYER_TIMINGS.watchdogMs,
+  );
 }
 
 function seekBy(offset: number): void {
@@ -442,7 +537,9 @@ async function loadCurrent(position = 0): Promise<void> {
     retried = false;
     streamFallback = false;
     hlsFallback = false;
+    stallRecoveries = 0;
   }
+  canplaySeen = false;
   const token = ++loadToken;
   stopCurrentStream();
   setStreamingTrack(track);
@@ -480,7 +577,10 @@ async function loadCurrent(position = 0): Promise<void> {
 }
 
 audio.addEventListener("canplay", () => {
-  clearWatchdog();
+  // 不再清除看门狗：转入 currentTime 卡死监测（管线卡死时缓冲在涨、位置不动）
+  canplaySeen = true;
+  notePositionProgress();
+  armWatchdog(loadToken);
   usePlayerStore.setState({ loading: false });
 });
 audio.addEventListener("loadedmetadata", () => {
@@ -491,6 +591,9 @@ audio.addEventListener("loadedmetadata", () => {
     audio.currentTime = recoveryPosition;
     recoveryPosition = null;
   }
+});
+audio.addEventListener("seeking", () => {
+  notePositionProgress();
 });
 audio.addEventListener("timeupdate", () => {
   usePlayerStore.setState({ position: audio.currentTime });
@@ -510,10 +613,13 @@ audio.addEventListener("pause", () => {
 });
 audio.addEventListener("waiting", () => {
   usePlayerStore.setState({ loading: true });
-  if (watchdogTimer === null) armWatchdog(loadToken);
+  // 重新武装以便用当前时序参数检查；不重置位置基线，卡死计时从最后前进时刻算
+  armWatchdog(loadToken);
 });
 audio.addEventListener("playing", () => {
-  clearWatchdog();
+  canplaySeen = true;
+  notePositionProgress();
+  armWatchdog(loadToken);
   usePlayerStore.setState({ loading: false });
   // 当前曲目已出声再预热下一首，避免与首播抢带宽
   const { queue, currentIndex } = usePlayerStore.getState();
