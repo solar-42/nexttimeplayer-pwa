@@ -296,3 +296,41 @@ it("links the developer card to the Bilibili space and source code", async () =>
     "https://github.com/solar-42/nexttimeplayer-pwa",
   );
 });
+
+describe("应用版本卡片置顶与分享", () => {
+  it("renders the version card as the first section with site name, link and help entry", async () => {
+    renderSettings();
+    const headings = await screen.findAllByRole("heading", { level: 2 });
+    expect(headings[0]).toHaveTextContent("应用版本");
+    expect(screen.getByText(/NextTimePlayer · 房东的猫现场/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "https://live.solar42.cc" })).toHaveAttribute(
+      "href",
+      "https://live.solar42.cc",
+    );
+    expect(screen.getByRole("link", { name: "使用说明" })).toHaveAttribute("href", "/help");
+  });
+
+  it("copies the site link via clipboard and shows 已复制 feedback", async () => {
+    const writeText = vi.fn(async () => undefined);
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderSettings();
+    await user.click(await screen.findByRole("button", { name: "复制链接" }));
+    expect(writeText).toHaveBeenCalledWith("https://live.solar42.cc");
+    expect(await screen.findByRole("button", { name: "已复制" })).toBeInTheDocument();
+  });
+
+  it("falls back to textarea execCommand when clipboard API fails", async () => {
+    const writeText = vi.fn(async () => {
+      throw new Error("denied");
+    });
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const execCommand = vi.fn(() => true);
+    document.execCommand = execCommand;
+    renderSettings();
+    await user.click(await screen.findByRole("button", { name: "复制链接" }));
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(await screen.findByRole("button", { name: "已复制" })).toBeInTheDocument();
+  });
+});

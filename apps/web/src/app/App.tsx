@@ -8,6 +8,7 @@ import { applyAccent, applyTheme, loadAccentPreference, loadThemePreference } fr
 import { ContributionsPage } from "../routes/ContributionsPage";
 import { EventDetailPage } from "../routes/EventDetailPage";
 import { EventsPage } from "../routes/EventsPage";
+import { HelpPage } from "../routes/HelpPage";
 import { HomePage } from "../routes/HomePage";
 import { PlayerPage } from "../routes/PlayerPage";
 import { SettingsPage } from "../routes/SettingsPage";
@@ -43,6 +44,7 @@ export function AppRoutes() {
           <Route path="/events/:id" element={<EventDetailPage />} />
           <Route path="/player" element={<PlayerPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/help" element={<HelpPage />} />
           <Route path="/me/contributions" element={<ContributionsPage />} />
         </Routes>
       </ErrorBoundary>

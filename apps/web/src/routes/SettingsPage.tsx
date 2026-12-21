@@ -11,6 +11,7 @@ import { githubClientId } from "../lib/contribution/auth";
 import { db, getSettings, type AccentId, type AudioCacheMeta } from "../lib/db";
 import { formatBytes } from "../lib/format";
 import { useOnline } from "../lib/network";
+import { SITE_NAME, SITE_URL } from "../lib/site";
 import { applyAppUpdate, checkForAppUpdate, hardRefreshApp, type ServiceWorkerLike } from "../lib/pwa";
 import {
   ACCENT_DOTS,
@@ -44,6 +45,15 @@ export function SettingsPage() {
   const [appUpdate, setAppUpdate] = useState<ServiceWorkerLike | null>(null);
   const [appUpdateStatus, setAppUpdateStatus] = useState<string | null>(null);
   const [appUpdateChecking, setAppUpdateChecking] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     void getSettings().then((row) => {
@@ -179,6 +189,32 @@ export function SettingsPage() {
     );
   };
 
+  const copySiteLink = async () => {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(SITE_URL);
+      copied = true;
+    } catch {
+      // clipboard API 不可用（如非安全上下文/旧浏览器）时降级到 textarea + execCommand
+      const textarea = document.createElement("textarea");
+      textarea.value = SITE_URL;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        copied = document.execCommand("copy");
+      } catch {
+        copied = false;
+      }
+      textarea.remove();
+    }
+    if (!copied) return;
+    setLinkCopied(true);
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setLinkCopied(false), 2000);
+  };
+
   const forceRefresh = async () => {
     if (!window.confirm("清除应用外壳缓存并重新加载？已缓存的音频会保留。")) return;
     await hardRefreshApp();
@@ -201,6 +237,48 @@ export function SettingsPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="设置" />
+      <InsetGroup title="应用版本">
+        <div className="space-y-3 px-4 py-3 text-subhead">
+          <p className="text-ink">
+            {SITE_NAME}
+            <br />
+            <a href={SITE_URL} target="_blank" rel="noreferrer" className="break-all text-accent-text">
+              {SITE_URL}
+            </a>
+          </p>
+          <p className="text-ink">
+            版本 <span className="tabular font-semibold">v{__APP_VERSION__}</span> · 提交{" "}
+            <span className="tabular">{__COMMIT_SHA__}</span>
+          </p>
+          <p role="status" className={`text-footnote ${appUpdate !== null ? "text-accent-text" : "text-ink-2"}`}>
+            {appUpdateStatus ?? "已安装到主屏幕时没有下拉刷新：可在此检查新版本或强制刷新。"}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {appUpdate !== null ? (
+              <Button variant="filled" onClick={() => applyAppUpdate(appUpdate)}>
+                立即更新并重启
+              </Button>
+            ) : (
+              <Button variant="tinted" onClick={() => void checkAppUpdate()} disabled={appUpdateChecking}>
+                {appUpdateChecking ? "检查中…" : "检查更新"}
+              </Button>
+            )}
+            <Button variant="plain" onClick={() => void forceRefresh()}>
+              强制刷新
+            </Button>
+            <Button variant="tinted" onClick={() => void copySiteLink()}>
+              {linkCopied ? "已复制" : "复制链接"}
+            </Button>
+            <Link
+              to="/help"
+              className="inline-flex min-h-11 items-center justify-center rounded-control bg-accent-wash px-4 text-headline font-semibold text-accent-text transition-transform duration-100 ease-out active:scale-[0.97]"
+            >
+              使用说明
+            </Link>
+          </div>
+        </div>
+      </InsetGroup>
+
       <InsetGroup title="外观">
         <div className="space-y-4 px-4 py-4">
           <h3 className="text-headline text-ink">主题与外观</h3>
@@ -382,32 +460,6 @@ export function SettingsPage() {
           </div>
           {cacheMessage !== null ? <p className="text-success">{cacheMessage}</p> : null}
           <p className="text-footnote text-ink-2">暂停 10 秒后才开始自动缓存。浏览器无法确认 Wi-Fi 时，可手动缓存。</p>
-        </div>
-      </InsetGroup>
-
-      <InsetGroup title="应用版本">
-        <div className="space-y-3 px-4 py-3 text-subhead">
-          <p className="text-ink">
-            版本 <span className="tabular font-semibold">v{__APP_VERSION__}</span> · 提交{" "}
-            <span className="tabular">{__COMMIT_SHA__}</span>
-          </p>
-          <p role="status" className={`text-footnote ${appUpdate !== null ? "text-accent-text" : "text-ink-2"}`}>
-            {appUpdateStatus ?? "已安装到主屏幕时没有下拉刷新：可在此检查新版本或强制刷新。"}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {appUpdate !== null ? (
-              <Button variant="filled" onClick={() => applyAppUpdate(appUpdate)}>
-                立即更新并重启
-              </Button>
-            ) : (
-              <Button variant="tinted" onClick={() => void checkAppUpdate()} disabled={appUpdateChecking}>
-                {appUpdateChecking ? "检查中…" : "检查更新"}
-              </Button>
-            )}
-            <Button variant="plain" onClick={() => void forceRefresh()}>
-              强制刷新
-            </Button>
-          </div>
         </div>
       </InsetGroup>
 
