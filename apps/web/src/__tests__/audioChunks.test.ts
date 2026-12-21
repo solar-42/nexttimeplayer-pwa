@@ -209,7 +209,8 @@ describe("readAudioChunks", () => {
     const chunks: number[] = [];
     let received = 0;
     for await (const chunk of readAudioChunks(SOURCE, { fetchImpl, maxBytes: 256 * 1024 * 1024 })) {
-      expect(fetchImpl).toHaveBeenCalledTimes(chunks.length + 1);
+      // 并行窗口最多预取 3 块，不会整轨同时发起
+      expect(fetchImpl.mock.calls.length).toBeLessThanOrEqual(chunks.length + 3);
       chunks.push(chunk.bytes.byteLength);
       received += chunk.bytes.byteLength;
     }
@@ -217,5 +218,28 @@ describe("readAudioChunks", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(93);
     expect(chunks[0]).toBe(2 * 1024 * 1024);
     expect(chunks.at(-1)).toBe(total % (2 * 1024 * 1024));
+  });
+
+  it("downloads remaining chunks with bounded concurrency and yields in order", async () => {
+    const file = Array.from({ length: 40 }, (_, i) => i + 1);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      const match = rangeOf(init).match(/bytes=(\d+)-(\d+)/);
+      const start = Number(match?.[1]);
+      const end = Math.min(Number(match?.[2]), file.length - 1);
+      return new Response(new Uint8Array(file.slice(start, end + 1)), {
+        status: 206,
+        headers: { "content-type": "audio/mp4", "content-range": `bytes ${start}-${end}/${file.length}` },
+      });
+    });
+    const result = await collectAudio(SOURCE, { fetchImpl, chunkBytes: 4 });
+    expect(await bytesOf(result.blob)).toEqual(file);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(3);
   });
 });

@@ -2,6 +2,7 @@ export const AUDIO_CHUNK_BYTES = 2 * 1024 * 1024;
 export const AUDIO_CHUNK_TIMEOUT_MS = 30_000;
 export const AUDIO_CHUNK_ATTEMPTS = 3;
 export const AUDIO_CACHE_MAX_BYTES = 256 * 1024 * 1024;
+export const AUDIO_CHUNK_CONCURRENCY = 3;
 const RETRY_BASE_MS = 200;
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -20,6 +21,7 @@ export interface FetchAudioOptions {
   attempts?: number;
   retryDelayMs?: number;
   maxBytes?: number;
+  concurrency?: number;
 }
 
 export interface AudioChunk {
@@ -181,38 +183,85 @@ export async function* readAudioChunks(
   const timeoutMs = options.chunkTimeoutMs ?? AUDIO_CHUNK_TIMEOUT_MS;
   const attempts = Math.max(1, options.attempts ?? AUDIO_CHUNK_ATTEMPTS);
   const retryDelayMs = options.retryDelayMs ?? RETRY_BASE_MS;
+  const concurrency = Math.max(1, options.concurrency ?? AUDIO_CHUNK_CONCURRENCY);
   const url = chunkStreamUrl(source);
-  let expected: Pick<AudioChunk, "total" | "type" | "representation"> | undefined;
-  let offset = 0;
 
-  while (expected === undefined || offset < expected.total) {
-    throwIfAborted(options.signal);
+  // 并行窗口内的任一块失败即取消其余在途请求，避免白耗流量
+  const group = new AbortController();
+  const onOuterAbort = (): void => group.abort();
+  options.signal?.addEventListener("abort", onOuterAbort, { once: true });
+  const signal = group.signal;
+
+  const fetchWithRetries = async (
+    offset: number,
+    expected: Pick<AudioChunk, "total" | "type" | "representation"> | undefined,
+  ): Promise<AudioChunk> => {
     const end = offset + chunkBytes - 1;
-    let chunk: AudioChunk | undefined;
     let lastError: unknown;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
-        const candidate = await readChunk(fetchImpl, url, offset, end, timeoutMs, options.signal, options.maxBytes);
+        const candidate = await readChunk(fetchImpl, url, offset, end, timeoutMs, signal, options.maxBytes);
         if (expected !== undefined && (
           candidate.total !== expected.total || candidate.type !== expected.type ||
           candidate.representation !== expected.representation
         )) throw new Error("chunk_representation_mismatch");
-        chunk = candidate;
-        break;
+        return candidate;
       } catch (err) {
-        throwIfAborted(options.signal);
+        if (options.signal?.aborted === true) throw abortError();
         if (err instanceof Error && err.message === "audio_too_large") throw err;
         lastError = err;
-        if (attempt < attempts) await delay(retryDelayMs * attempt, options.signal);
+        if (attempt < attempts) await delay(retryDelayMs * attempt, signal);
       }
     }
-    if (chunk === undefined) {
-      const reason = lastError instanceof Error && lastError.message !== "" ? `:${lastError.message}` : "";
-      throw new Error(`audio_chunk_failed:${offset}${reason}`);
-    }
+    const reason = lastError instanceof Error && lastError.message !== "" ? `:${lastError.message}` : "";
+    throw new Error(`audio_chunk_failed:${offset}${reason}`);
+  };
+
+  try {
     throwIfAborted(options.signal);
-    expected ??= { total: chunk.total, type: chunk.type, representation: chunk.representation };
-    offset += chunk.bytes.byteLength;
-    yield chunk;
+    // 第一块单独拿：先确定 total/type/representation，其余块的偏移才可预知并行
+    const first = await fetchWithRetries(0, undefined);
+    const expected = { total: first.total, type: first.type, representation: first.representation };
+    yield first;
+    let offset = first.bytes.byteLength;
+    if (offset >= expected.total) return;
+    if (offset < chunkBytes) {
+      // 服务端返回了非整块的短块（偏移不可预知）：退回串行逐块推进
+      while (offset < expected.total) {
+        throwIfAborted(options.signal);
+        const chunk = await fetchWithRetries(offset, expected);
+        offset += chunk.bytes.byteLength;
+        yield chunk;
+      }
+      return;
+    }
+
+    const offsets: number[] = [];
+    for (let at = offset; at < expected.total; at += chunkBytes) offsets.push(at);
+    const pending = new Map<number, Promise<AudioChunk>>();
+    let launched = 0;
+    const launchWindow = (uptoIndex: number): void => {
+      while (launched < offsets.length && launched <= uptoIndex + concurrency - 1) {
+        const index = launched;
+        launched += 1;
+        const promise = fetchWithRetries(offsets[index] as number, expected);
+        // 预先挂 catch 避免未轮到 yield 的块先失败时 unhandled rejection；轮到时仍会抛
+        promise.catch(() => undefined);
+        pending.set(index, promise);
+      }
+    };
+    for (let index = 0; index < offsets.length; index += 1) {
+      throwIfAborted(options.signal);
+      launchWindow(index);
+      const chunk = await pending.get(index);
+      pending.delete(index);
+      if (chunk === undefined) throw new Error(`audio_chunk_failed:${offsets[index]}`);
+      yield chunk;
+    }
+  } catch (err) {
+    group.abort();
+    throw err;
+  } finally {
+    options.signal?.removeEventListener("abort", onOuterAbort);
   }
 }

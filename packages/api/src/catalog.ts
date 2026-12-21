@@ -6,7 +6,7 @@ import {
   sha256Hex,
 } from "@nexttimeplayer/shared";
 import { Hono } from "hono";
-import { mountBiliRoutes } from "./bili";
+import { mountBiliRoutes, type EdgeCacheLike } from "./bili";
 import type { AppBindings } from "./env";
 import { mountGhRoutes } from "./gh";
 
@@ -15,6 +15,8 @@ export interface ApiDeps {
   now?: () => number;
   audioTtfbMs?: number;
   audioChunkMs?: number;
+  audioHedgeMs?: number;
+  edgeCache?: EdgeCacheLike | null;
 }
 
 const SHA_RE = /^[0-9a-f]{64}$/;
@@ -84,7 +86,13 @@ export function createApiApp(deps: ApiDeps = {}): Hono<AppBindings> {
     c.res.headers.set("Access-Control-Allow-Origin", "*");
   });
 
-  mountBiliRoutes(app, { fetchUpstream, audioTtfbMs: deps.audioTtfbMs, audioChunkMs: deps.audioChunkMs });
+  mountBiliRoutes(app, {
+    fetchUpstream,
+    audioTtfbMs: deps.audioTtfbMs,
+    audioChunkMs: deps.audioChunkMs,
+    audioHedgeMs: deps.audioHedgeMs,
+    edgeCache: deps.edgeCache,
+  });
   mountGhRoutes(app, { fetchUpstream, now: deps.now });
 
   const waitUntilFor = (c: { executionCtx?: { waitUntil?: (p: Promise<unknown>) => void } }) =>

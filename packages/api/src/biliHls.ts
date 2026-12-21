@@ -1,4 +1,6 @@
-export const HLS_INDEX_BYTES = 256 * 1024;
+// 先小探测：sidx 通常紧跟 moov 在头部，64KB 足够；解析失败再补拉到上限重试
+export const HLS_INDEX_BYTES = 64 * 1024;
+export const HLS_INDEX_MAX_BYTES = 256 * 1024;
 
 interface Segment {
   start: number;

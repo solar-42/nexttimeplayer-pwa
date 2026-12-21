@@ -6,19 +6,30 @@ import {
   type BiliResolveResponse,
 } from "@nexttimeplayer/shared";
 import type { Hono } from "hono";
-import { audioPlaylist, HLS_INDEX_BYTES } from "./biliHls";
+import { audioPlaylist, HLS_INDEX_BYTES, HLS_INDEX_MAX_BYTES } from "./biliHls";
 import type { ApiEnv, AppBindings } from "./env";
+
+export interface EdgeCacheLike {
+  match(request: Request): Promise<Response | undefined>;
+  put(request: Request, response: Response): Promise<void>;
+}
 
 export interface BiliDeps {
   fetchUpstream?: typeof fetch;
   audioTtfbMs?: number;
   audioChunkMs?: number;
+  /** 镜像竞速间隔：首选候选超过此时长无结果即并行发起下一个（测试可缩短） */
+  audioHedgeMs?: number;
+  /** HLS 分片边缘缓存；未注入时用 caches.default，传 null 显式禁用 */
+  edgeCache?: EdgeCacheLike | null;
 }
 
 const VIEW_URL = "https://api.bilibili.com/x/web-interface/view";
 const RELAY_TIMEOUT_MS = 10_000;
 const AUDIO_TTFB_MS = 5_000;
 const AUDIO_CHUNK_MS = 30_000;
+const AUDIO_HEDGE_MS = 800;
+const HLS_PART_CACHE_CONTROL = "public, max-age=86400, immutable";
 const AUDIO_CHUNK_MAX_BYTES = 8 * 1024 * 1024;
 const CHUNK_RANGE_RE = /^bytes=(\d{1,10})-(\d{1,10})$/;
 const CHUNK_CONTENT_RANGE_RE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i;
@@ -211,10 +222,15 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     return { kind: "ok", ...target };
   }
 
-  // 超时仅约束首字节：拿到响应头即清定时器，音频流本体不受 5s 限制
-  async function fetchAudio(url: string, range: string | null, ttfbMs: number): Promise<Response | null> {
+  // 超时仅约束首字节：拿到响应头即清定时器，音频流本体不受 5s 限制。
+  // signal 为竞速取消信号：输家在拿到响应头前被取消时 fetch 直接拒绝。
+  async function fetchAudio(
+    url: string, range: string | null, ttfbMs: number, signal?: AbortSignal,
+  ): Promise<Response | null> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ttfbMs);
+    const onAbort = (): void => controller.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const headers: Record<string, string> = { ...UPSTREAM_HEADERS };
       if (range !== null) headers.Range = range;
@@ -223,30 +239,133 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
       return null;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
     }
   }
 
   type PickResult = { kind: "ok"; response: Response } | { kind: "stale" } | { kind: "failed" };
 
-  async function pickAudio(urls: string[], range: string | null, ttfbMs: number): Promise<PickResult> {
-    const triedHosts = new Set<string>();
-    let stale = false;
-    for (const url of orderCandidates(urls)) {
+  // 镜像竞速：首选候选超过 hedgeMs 无结果就并行发起下一个，先成功者胜并取消其余。
+  // 整块缓冲校验不变（不做流式转发）；失败候选照旧进冷却，任一 stale 仍按 stale 汇报，
+  // 被竞速取消的输家不记冷却。parentSignal 中止（客户端断开）时全部取消并按 failed 返回。
+  async function raceCandidates<T>(
+    urls: string[],
+    parentSignal: AbortSignal | undefined,
+    attempt: (url: string, signal: AbortSignal) => Promise<{ kind: "ok"; value: T } | { kind: "stale" } | { kind: "failed" }>,
+    dispose: (value: T) => void,
+  ): Promise<{ kind: "ok"; value: T } | { kind: "stale" } | { kind: "failed" }> {
+    const hedgeMs = deps.audioHedgeMs ?? AUDIO_HEDGE_MS;
+    const seenHosts = new Set<string>();
+    const candidates = orderCandidates(urls).filter((url) => {
       const host = hostOf(url);
-      if (triedHosts.has(host)) continue;
-      triedHosts.add(host);
-      const response = await fetchAudio(url, range, ttfbMs);
-      if (response !== null && (response.status === 200 || response.status === 206)) {
-        badHosts.delete(host);
-        return { kind: "ok", response };
-      }
-      if (response !== null && (response.status === 403 || response.status === 410)) {
-        stale = true;
-        continue;
-      }
-      if (response === null) badHosts.set(host, Date.now() + AUDIO_HOST_COOLDOWN_MS);
-    }
-    return stale ? { kind: "stale" } : { kind: "failed" };
+      if (seenHosts.has(host)) return false;
+      seenHosts.add(host);
+      return true;
+    });
+    if (candidates.length === 0 || parentSignal?.aborted) return { kind: "failed" };
+
+    return await new Promise((resolve) => {
+      let nextIndex = 0;
+      let inFlight = 0;
+      let stale = false;
+      let settled = false;
+      let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+      const controllers = new Set<AbortController>();
+
+      const finish = (result: { kind: "ok"; value: T } | { kind: "stale" } | { kind: "failed" }): void => {
+        if (settled) {
+          if (result.kind === "ok") dispose(result.value);
+          return;
+        }
+        settled = true;
+        if (hedgeTimer !== null) clearTimeout(hedgeTimer);
+        parentSignal?.removeEventListener("abort", onParentAbort);
+        for (const controller of controllers) controller.abort();
+        resolve(result);
+      };
+      const onParentAbort = (): void => finish({ kind: "failed" });
+      parentSignal?.addEventListener("abort", onParentAbort, { once: true });
+
+      const maybeFinishExhausted = (): void => {
+        if (!settled && nextIndex >= candidates.length && inFlight === 0) {
+          finish(stale ? { kind: "stale" } : { kind: "failed" });
+        }
+      };
+      const armHedge = (): void => {
+        if (hedgeTimer !== null) clearTimeout(hedgeTimer);
+        hedgeTimer = null;
+        if (settled || nextIndex >= candidates.length) return;
+        hedgeTimer = setTimeout(() => {
+          hedgeTimer = null;
+          launch();
+        }, hedgeMs);
+      };
+      const launch = (): void => {
+        if (settled || nextIndex >= candidates.length) return;
+        const url = candidates[nextIndex] as string;
+        nextIndex += 1;
+        const host = hostOf(url);
+        const controller = new AbortController();
+        controllers.add(controller);
+        inFlight += 1;
+        armHedge();
+        void attempt(url, controller.signal).then(
+          (result) => {
+            controllers.delete(controller);
+            inFlight -= 1;
+            if (settled) {
+              if (result.kind === "ok") dispose(result.value);
+              return;
+            }
+            if (result.kind === "ok") {
+              badHosts.delete(host);
+              finish(result);
+              return;
+            }
+            if (controller.signal.aborted) {
+              // 仅 parentSignal 中止会走到这里（finish 已结算时上面已返回）
+              maybeFinishExhausted();
+              return;
+            }
+            if (result.kind === "stale") stale = true;
+            else badHosts.set(host, Date.now() + AUDIO_HOST_COOLDOWN_MS);
+            // 当前候选已明确失败：不等竞速间隔，立即补发下一个
+            if (nextIndex < candidates.length) launch();
+            else maybeFinishExhausted();
+          },
+          () => {
+            controllers.delete(controller);
+            inFlight -= 1;
+            if (settled) return;
+            if (!controller.signal.aborted) badHosts.set(host, Date.now() + AUDIO_HOST_COOLDOWN_MS);
+            if (nextIndex < candidates.length) launch();
+            else maybeFinishExhausted();
+          },
+        );
+      };
+      launch();
+    });
+  }
+
+  async function pickAudio(urls: string[], range: string | null, ttfbMs: number): Promise<PickResult> {
+    const result = await raceCandidates<Response>(
+      urls,
+      undefined,
+      async (url, signal) => {
+        const response = await fetchAudio(url, range, ttfbMs, signal);
+        if (response !== null && (response.status === 200 || response.status === 206)) {
+          return { kind: "ok", value: response };
+        }
+        if (response !== null) {
+          const stale = response.status === 403 || response.status === 410;
+          await response.body?.cancel().catch(() => undefined);
+          return stale ? { kind: "stale" } : { kind: "failed" };
+        }
+        return { kind: "failed" };
+      },
+      (response) => void response.body?.cancel().catch(() => undefined),
+    );
+    return result.kind === "ok" ? { kind: "ok", response: result.value } : result;
   }
 
   type ChunkPayload = {
@@ -333,26 +452,16 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
   async function pickAudioChunk(
     urls: string[], start: number, end: number, timeoutMs: number, signal: AbortSignal,
   ): Promise<ChunkPickResult> {
-    const triedHosts = new Set<string>();
-    let stale = false;
-    for (const url of orderCandidates(urls)) {
-      const host = hostOf(url);
-      if (triedHosts.has(host)) continue;
-      triedHosts.add(host);
-      if (signal.aborted) return { kind: "failed" };
-      const result = await fetchAudioChunk(url, start, end, timeoutMs, signal);
-      if (signal.aborted) return { kind: "failed" };
-      if (result.kind === "ok") {
-        badHosts.delete(host);
-        return { kind: "ok", payload: result };
-      }
-      if (result.kind === "stale") {
-        stale = true;
-        continue;
-      }
-      badHosts.set(host, Date.now() + AUDIO_HOST_COOLDOWN_MS);
-    }
-    return stale ? { kind: "stale" } : { kind: "failed" };
+    const result = await raceCandidates<ChunkPayload>(
+      urls,
+      signal,
+      async (url, attemptSignal) => {
+        const chunk = await fetchAudioChunk(url, start, end, timeoutMs, attemptSignal);
+        return chunk.kind === "ok" ? { kind: "ok", value: chunk } : chunk;
+      },
+      () => undefined,
+    );
+    return result.kind === "ok" ? { kind: "ok", payload: result.value } : result;
   }
 
   async function resolveBvidFromUrl(raw: string, api: typeof fetch): Promise<string | null> {
@@ -408,6 +517,28 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     return parsed.data;
   }
 
+  // HLS 分片边缘缓存：键只含曲目标识与字节范围，不含签名上游 URL；
+  // 本地/测试无 caches.default 时安全降级为不缓存。
+  function edgeCache(): EdgeCacheLike | null {
+    if (deps.edgeCache !== undefined) return deps.edgeCache;
+    try {
+      if (typeof caches === "undefined") return null;
+      return (caches as CacheStorage & { default?: Cache }).default ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  function waitUntilFor(c: { executionCtx?: { waitUntil?: (p: Promise<unknown>) => void } }): (p: Promise<unknown>) => void {
+    return (promise) => {
+      try {
+        c.executionCtx?.waitUntil?.(promise);
+      } catch {
+        void promise.catch(() => undefined);
+      }
+    };
+  }
+
   app.get("/api/bili/resolve", async (c) => {
     const api = apiFor(c.env);
     const bvidParam = c.req.query("bvid");
@@ -460,6 +591,23 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
     const ttfbMs = deps.audioTtfbMs ?? AUDIO_TTFB_MS;
     const chunkMs = deps.audioChunkMs ?? AUDIO_CHUNK_MS;
 
+    // 分片内容由 bvid+cid+q+范围+representation+total 唯一确定且不可变，
+    // 命中边缘缓存可跳过 playurl 解析与回源；写入时已做整块校验，错误响应不入缓存。
+    const partCache = hls === "part" ? edgeCache() : null;
+    const partCacheKey = hls === "part" && chunk !== null
+      ? new Request(
+        `https://ntp-hls-part.internal/${bvid}/${cid}/${q}/${chunk.start}-${chunk.end}` +
+        `/${expectedRepresentation}/${expectedTotal}`,
+      )
+      : null;
+    if (partCache !== null && partCacheKey !== null && chunk !== null) {
+      const hit = await partCache.match(partCacheKey).catch(() => undefined);
+      if (hit !== undefined && hit.status === 200 &&
+        Number(hit.headers.get("content-length")) === chunk.end - chunk.start + 1) {
+        return new Response(hit.body, hit);
+      }
+    }
+
     const first = await resolveAudio(bvid, cid, q, api);
     if (first.kind === "unsupported") return jsonError(415, "flv_unsupported");
     if (first.kind === "error") return jsonError(502, "upstream_unavailable");
@@ -470,7 +618,8 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
       if (hls === "1" && !representation.startsWith("dash-")) return jsonError(415, "hls_unsupported");
       if (hls === "part" && representation !== expectedRepresentation) return jsonError(502, "audio_changed");
       const signal = c.req.raw.signal;
-      let pickedChunk = await pickAudioChunk(first.urls, start, end, chunkMs, signal);
+      let currentUrls = first.urls;
+      let pickedChunk = await pickAudioChunk(currentUrls, start, end, chunkMs, signal);
       if (pickedChunk.kind === "stale") {
         audioCache.delete(`${bvid}:${cid}:${q}`);
         const second = await resolveAudio(bvid, cid, q, api);
@@ -478,10 +627,11 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
         representation = second.representation;
         if (hls === "1" && !representation.startsWith("dash-")) return jsonError(415, "hls_unsupported");
         if (hls === "part" && representation !== expectedRepresentation) return jsonError(502, "audio_changed");
-        pickedChunk = await pickAudioChunk(second.urls, start, end, chunkMs, signal);
+        currentUrls = second.urls;
+        pickedChunk = await pickAudioChunk(currentUrls, start, end, chunkMs, signal);
       }
       if (pickedChunk.kind !== "ok") return jsonError(502, "upstream_unavailable");
-      const payload = pickedChunk.payload;
+      let payload = pickedChunk.payload;
       if (hls === "1") {
         const partUrl = (partStart: number, partEnd: number): string => {
           const params = new URLSearchParams({
@@ -490,7 +640,17 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
           });
           return `/api/bili/stream?${params}`;
         };
-        const playlist = audioPlaylist(payload.bytes, payload.total, AUDIO_CHUNK_MAX_BYTES, partUrl);
+        let playlist = audioPlaylist(payload.bytes, payload.total, AUDIO_CHUNK_MAX_BYTES, partUrl);
+        if (playlist === null && payload.total > payload.bytes.byteLength &&
+          payload.bytes.byteLength < HLS_INDEX_MAX_BYTES) {
+          // 64KB 小探测没覆盖完整 sidx（moov 较大时）：补拉到 256KB 再解析一次
+          const retryEnd = Math.min(HLS_INDEX_MAX_BYTES, payload.total) - 1;
+          const retry = await pickAudioChunk(currentUrls, 0, retryEnd, chunkMs, signal);
+          if (retry.kind === "ok" && retry.payload.total === payload.total) {
+            payload = retry.payload;
+            playlist = audioPlaylist(payload.bytes, payload.total, AUDIO_CHUNK_MAX_BYTES, partUrl);
+          }
+        }
         if (playlist === null) return jsonError(415, "hls_unsupported");
         return new Response(playlist, {
           headers: { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-store" },
@@ -500,12 +660,14 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
         if (payload.total !== Number(expectedTotal) || payload.bytes.byteLength !== end - start + 1) {
           return jsonError(502, "audio_changed");
         }
-        return new Response(payload.bytes, {
-          headers: {
-            "Content-Type": "audio/mp4", "Cache-Control": "no-store",
-            "Content-Length": String(payload.bytes.byteLength),
-          },
-        });
+        const partHeaders = {
+          "Content-Type": "audio/mp4", "Cache-Control": HLS_PART_CACHE_CONTROL,
+          "Content-Length": String(payload.bytes.byteLength),
+        };
+        if (partCache !== null && partCacheKey !== null) {
+          waitUntilFor(c)(partCache.put(partCacheKey, new Response(payload.bytes, { headers: partHeaders })));
+        }
+        return new Response(payload.bytes, { headers: partHeaders });
       }
       const headers = new Headers();
       headers.set("Cache-Control", "no-store");

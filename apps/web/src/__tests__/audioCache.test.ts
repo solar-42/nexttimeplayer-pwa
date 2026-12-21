@@ -83,7 +83,9 @@ describe("audioCache", () => {
         if (done) break;
         bytes += value.byteLength;
         count += 1;
-        expect(fetchImpl).toHaveBeenCalledTimes(count);
+        // 并行窗口最多预取 3 块，写盘仍逐块顺序推进
+        expect(fetchImpl.mock.calls.length).toBeLessThanOrEqual(count + 2);
+        expect(fetchImpl.mock.calls.length).toBeGreaterThanOrEqual(count);
       }
       expect(bytes).toBe(total);
     });

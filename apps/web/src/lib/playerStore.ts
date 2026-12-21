@@ -6,6 +6,7 @@ import { coverDataUrl } from "./cover";
 import { getSettings } from "./db";
 import { buildQueue, type BiliSource } from "./matching";
 import { getNetworkInformation } from "./network";
+import { prewarmTrack, supportsNativeHls } from "./prewarm";
 
 const QUEUE_STORAGE_KEY = "ntp.playerQueue.v1";
 
@@ -269,6 +270,7 @@ let onlineTrack: Track | null = null;
 let streamFallback = false;
 let hlsFallback = false;
 let recoveryPosition: number | null = null;
+let lastQuality: "high" | "low" = "high";
 
 const OFFLINE_ORIGIN = "https://offline.local/";
 
@@ -340,13 +342,6 @@ function bufferedEndOf(element: HTMLAudioElement): number {
   const ranges: TimeRanges | undefined = element.buffered;
   if (ranges === undefined || ranges.length === 0) return 0;
   return ranges.end(ranges.length - 1);
-}
-
-function supportsNativeHls(): boolean {
-  const ua = navigator.userAgent;
-  const iOS = /iPad|iPhone|iPod|CriOS|FxiOS|EdgiOS/.test(ua);
-  const safari = /AppleWebKit\//.test(ua) && /Safari\//.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox/.test(ua);
-  return (iOS || safari) && audio.canPlayType("application/vnd.apple.mpegurl") !== "";
 }
 
 function fallbackFromHls(): boolean {
@@ -460,13 +455,14 @@ async function loadCurrent(position = 0): Promise<void> {
   const cached = await getCachedMeta(track.bvid, track.cid).catch(() => undefined);
   if (token !== loadToken) return;
   const quality = settings?.audioQuality ?? "high";
+  lastQuality = quality;
   const useCache = cached !== undefined && !streamFallback;
   onlineTrack = useCache ? null : track;
   setStreamingTrack(onlineTrack);
   const streamUrl = biliApi.streamUrl(track.bvid, track.cid, quality);
   audio.src = useCache
     ? audioCacheKey(track.bvid, track.cid)
-    : streamUrl + (!hlsFallback && supportsNativeHls() ? "&hls=1" : "");
+    : streamUrl + (!hlsFallback && supportsNativeHls(audio) ? "&hls=1" : "");
   audio.load();
   // 看门狗必须在 await play() 之前武装：流卡住时 play() 的 promise 可能永不结算，
   // 若在其后武装则看门狗永不触发，用户将一直停留在 loading
@@ -519,6 +515,10 @@ audio.addEventListener("waiting", () => {
 audio.addEventListener("playing", () => {
   clearWatchdog();
   usePlayerStore.setState({ loading: false });
+  // 当前曲目已出声再预热下一首，避免与首播抢带宽
+  const { queue, currentIndex } = usePlayerStore.getState();
+  const next = queue[currentIndex + 1];
+  if (next !== undefined) prewarmTrack(next.bvid, next.cid, lastQuality);
 });
 audio.addEventListener("error", () => {
   if (usePlayerStore.getState().currentIndex < 0 || fallbackFromHls()) return;

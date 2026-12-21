@@ -5,7 +5,9 @@ import { audioCacheKey, cacheTrack, deleteTrack, listCached, PLAYBACK_HAS_PRIORI
 import { biliApi, isBilibiliUrl } from "../lib/bili";
 import { formatBytes } from "../lib/format";
 import { buildQueue, type BiliSource } from "../lib/matching";
+import { getSettings } from "../lib/db";
 import { useOnline } from "../lib/network";
+import { prewarmTrack } from "../lib/prewarm";
 import { usePlayerStore } from "../lib/playerStore";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
@@ -75,7 +77,15 @@ export function EventTracks({ event }: { event: EventRecord }) {
         setTracks([]);
         return;
       }
-      setTracks(buildQueue(event.id, sources, event.data.setlist));
+      const queue = buildQueue(event.id, sources, event.data.setlist);
+      setTracks(queue);
+      // 详情页渲染后预热第一首：点「播放现场音频」时服务端缓存已就绪
+      const first = queue[0];
+      if (first !== undefined) {
+        void getSettings()
+          .then((settings) => prewarmTrack(first.bvid, first.cid, settings.audioQuality))
+          .catch(() => prewarmTrack(first.bvid, first.cid, "high"));
+      }
     })();
   }, [event, biliLinks]);
 

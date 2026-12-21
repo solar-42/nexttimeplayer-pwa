@@ -480,6 +480,102 @@ const wbiRoute: Route = {
   handle: () => new Response(wbiBody, { headers: { "Content-Type": "application/json" } }),
 };
 
+
+describe("bili mirror hedging", () => {
+  it("hedges to the backup mirror when the primary stalls, without waiting for its timeout", async () => {
+    const stalled = "https://upos-stall.example.com/hedge.m4s";
+    const backup = "https://upos-good.example.com/hedge.m4s?deadline=9999999999";
+    const { fetch: base } = routedFetch([
+      playurlRoute({ high: stalled, low: AUDIO_LOW, highBackups: [backup] }),
+      audioRoute(backup, 206),
+    ]);
+    let primaryAborted = false;
+    const upstream = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith("https://upos-stall.example.com/")) {
+        return await new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            primaryAborted = true;
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        });
+      }
+      return base(input, init);
+    }) as typeof fetch;
+    const app = createApiApp({ fetchUpstream: upstream, audioTtfbMs: 60_000, audioHedgeMs: 10 });
+    const started = Date.now();
+    const res = await app.request(`${streamQuery}high`, { headers: { Range: "bytes=0-2" } });
+    expect(res.status).toBe(206);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(primaryAborted).toBe(true);
+  });
+
+  it("hedges chunk downloads and cancels the stalled mirror", async () => {
+    const backup = "https://upos-backup.example.com/hedge-chunk.m4s?deadline=9999999999";
+    const good: Route = { match: (u) => u === backup, handle: () => chunkResponse(0, [9, 9, 9, 9, 9], 12) };
+    const { fetch: upstream } = routedFetch([
+      playurlRoute({ high: AUDIO_HIGH, low: AUDIO_LOW, highBackups: [backup] }),
+      stalledChunkRoute(AUDIO_HIGH),
+      good,
+    ]);
+    const app = createApiApp({ fetchUpstream: upstream, audioChunkMs: 60_000, audioHedgeMs: 10 });
+    const res = await app.request(`${streamQuery}high&chunk=1`, { headers: { Range: "bytes=0-4" } });
+    expect(res.status).toBe(206);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([9, 9, 9, 9, 9]));
+  });
+});
+
+describe("bili HLS part edge cache", () => {
+  it("serves a repeated part from cache without touching upstream again", async () => {
+    const store = new Map<string, Response>();
+    const edgeCache = {
+      match: async (request: Request) => store.get(request.url)?.clone(),
+      put: async (request: Request, response: Response) => {
+        store.set(request.url, response);
+      },
+    };
+    const fixture = indexedAudioFixture();
+    const { fetch: upstream, calls } = routedFetch([playurlRoute(), {
+      match: (url) => url === AUDIO_HIGH,
+      handle: (_u, init) => {
+        const range = (init?.headers as Record<string, string>).Range;
+        const bounds = /^bytes=(\d+)-(\d+)$/.exec(range ?? "");
+        if (!bounds) return new Response(null, { status: 416 });
+        const start = Number(bounds[1]);
+        const end = Math.min(Number(bounds[2]), fixture.length - 1);
+        return chunkResponse(start, [...fixture.subarray(start, end + 1)], fixture.length);
+      },
+    }]);
+    const app = createApiApp({ fetchUpstream: upstream, edgeCache });
+    const part = `${streamQuery}high&hls=part&part=80-87&total=96&representation=dash-30280`;
+    const first = await app.request(part);
+    expect(first.status).toBe(200);
+    expect(first.headers.get("cache-control")).toContain("immutable");
+    expect(await first.arrayBuffer()).toEqual(fixture.slice(80, 88).buffer);
+    const callsAfterFirst = calls.length;
+    const second = await app.request(part);
+    expect(second.status).toBe(200);
+    expect(await second.arrayBuffer()).toEqual(fixture.slice(80, 88).buffer);
+    expect(calls.length).toBe(callsAfterFirst);
+  });
+
+  it("does not cache error responses", async () => {
+    const store = new Map<string, Response>();
+    let puts = 0;
+    const edgeCache = {
+      match: async (request: Request) => store.get(request.url)?.clone(),
+      put: async (request: Request, response: Response) => {
+        puts += 1;
+        store.set(request.url, response);
+      },
+    };
+    const { fetch: upstream } = routedFetch([playurlRoute(), audioRoute(AUDIO_HIGH, 500)]);
+    const app = createApiApp({ fetchUpstream: upstream, edgeCache });
+    const part = `${streamQuery}high&hls=part&part=80-87&total=96&representation=dash-30280`;
+    expect((await app.request(part)).status).toBe(502);
+    expect(puts).toBe(0);
+  });
+});
+
 describe("bili subtitles", () => {
   it("forwards the cookie header and normalizes protocol-relative urls", async () => {
     const { fetch: upstream, calls } = routedFetch([wbiRoute]);
@@ -835,7 +931,7 @@ describe("bili native HLS", () => {
     expect(segmentResponse.headers.get("content-range")).toBeNull();
     expect(await segmentResponse.arrayBuffer()).toEqual(indexedAudioFixture().slice(80, 88).buffer);
     expect(calls.filter((c) => c.url === AUDIO_HIGH).map((c) => (c.init?.headers as Record<string, string>).Range))
-      .toEqual(["bytes=0-262143", "bytes=0-15", "bytes=80-87"]);
+      .toEqual(["bytes=0-65535", "bytes=0-15", "bytes=80-87"]);
   });
 
   it("rejects an index whose ranges exceed the track and never returns a partial playlist", async () => {
@@ -849,5 +945,38 @@ describe("bili native HLS", () => {
     const { app } = setup();
     const part = `${streamQuery}high&hls=part&part=80-87&total=97&representation=dash-30280`;
     expect((await app.request(part)).status).toBe(502);
+  });
+
+  it("retries with a larger probe when the index sits beyond 64KB", async () => {
+    // ftyp + 大 free box 把 moov/sidx 推到 64KB 之后、256KB 之内
+    const pad = 70_000;
+    const total = 16 + pad + 8 + 64 + 16;
+    const bytes = new Uint8Array(total);
+    const view = new DataView(bytes.buffer);
+    const box = (start: number, size: number, name: string): void => {
+      view.setUint32(start, size);
+      bytes.set(new TextEncoder().encode(name), start + 4);
+    };
+    box(0, 16, "ftyp");
+    box(16, pad, "free");
+    const moovAt = 16 + pad;
+    box(moovAt, 8, "moov");
+    const sidxAt = moovAt + 8;
+    box(sidxAt, 64, "sidx");
+    view.setUint8(sidxAt + 8, 1);
+    view.setUint32(sidxAt + 16, 48_000);
+    view.setUint16(sidxAt + 38, 2);
+    view.setUint32(sidxAt + 40, 8);
+    view.setUint32(sidxAt + 44, 240_640);
+    view.setUint32(sidxAt + 52, 8);
+    view.setUint32(sidxAt + 56, 120_320);
+    box(sidxAt + 64, 8, "moof");
+    box(sidxAt + 72, 8, "moof");
+    const { app, calls } = setup(bytes);
+    const response = await app.request(query);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("#EXT-X-ENDLIST");
+    expect(calls.filter((c) => c.url === AUDIO_HIGH).map((c) => (c.init?.headers as Record<string, string>).Range))
+      .toEqual(["bytes=0-65535", `bytes=0-${Math.min(262_144, total) - 1}`]);
   });
 });
