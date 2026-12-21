@@ -312,11 +312,16 @@ describe("应用版本卡片置顶与分享", () => {
 
   it("copies the site link via clipboard and shows 已复制 feedback", async () => {
     const writeText = vi.fn(async () => undefined);
+    const share = vi.fn(async () => undefined);
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    Object.defineProperty(navigator, "share", { value: share, configurable: true });
     renderSettings();
-    await user.click(await screen.findByRole("button", { name: "复制链接" }));
-    expect(writeText).toHaveBeenCalledWith("https://live.solar42.cc");
+    await user.click(await screen.findByRole("button", { name: "点击分享应用" }));
+    expect(writeText).toHaveBeenCalledWith("NextTimePlayer 房东的猫现场演出 https://live.solar42.cc");
+    expect(share).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "NextTimePlayer 房东的猫现场演出 https://live.solar42.cc" }),
+    );
     expect(await screen.findByRole("button", { name: "已复制" })).toBeInTheDocument();
   });
 
@@ -329,7 +334,7 @@ describe("应用版本卡片置顶与分享", () => {
     const execCommand = vi.fn(() => true);
     document.execCommand = execCommand;
     renderSettings();
-    await user.click(await screen.findByRole("button", { name: "复制链接" }));
+    await user.click(await screen.findByRole("button", { name: "点击分享应用" }));
     expect(execCommand).toHaveBeenCalledWith("copy");
     expect(await screen.findByRole("button", { name: "已复制" })).toBeInTheDocument();
   });

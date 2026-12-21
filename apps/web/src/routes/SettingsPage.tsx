@@ -11,7 +11,7 @@ import { githubClientId } from "../lib/contribution/auth";
 import { db, getSettings, type AccentId, type AudioCacheMeta } from "../lib/db";
 import { formatBytes } from "../lib/format";
 import { useOnline } from "../lib/network";
-import { SITE_NAME, SITE_URL } from "../lib/site";
+import { SITE_NAME, SITE_SHARE_TEXT, SITE_URL } from "../lib/site";
 import { applyAppUpdate, checkForAppUpdate, hardRefreshApp, type ServiceWorkerLike } from "../lib/pwa";
 import {
   ACCENT_DOTS,
@@ -189,15 +189,25 @@ export function SettingsPage() {
     );
   };
 
+  const shareApp = async () => {
+    // 先同步调起系统分享（保住用户手势激活），同时复制分享文案到剪贴板
+    if (typeof navigator.share === "function") {
+      void navigator
+        .share({ title: SITE_NAME, text: SITE_SHARE_TEXT, url: SITE_URL })
+        .catch(() => undefined);
+    }
+    await copySiteLink();
+  };
+
   const copySiteLink = async () => {
     let copied = false;
     try {
-      await navigator.clipboard.writeText(SITE_URL);
+      await navigator.clipboard.writeText(SITE_SHARE_TEXT);
       copied = true;
     } catch {
       // clipboard API 不可用（如非安全上下文/旧浏览器）时降级到 textarea + execCommand
       const textarea = document.createElement("textarea");
-      textarea.value = SITE_URL;
+      textarea.value = SITE_SHARE_TEXT;
       textarea.style.position = "fixed";
       textarea.style.opacity = "0";
       document.body.appendChild(textarea);
@@ -266,8 +276,8 @@ export function SettingsPage() {
             <Button variant="plain" onClick={() => void forceRefresh()}>
               强制刷新
             </Button>
-            <Button variant="tinted" onClick={() => void copySiteLink()}>
-              {linkCopied ? "已复制" : "复制链接"}
+            <Button variant="tinted" onClick={() => void shareApp()}>
+              {linkCopied ? "已复制" : "点击分享应用"}
             </Button>
             <Link
               to="/help"
