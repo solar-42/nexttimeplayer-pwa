@@ -228,3 +228,19 @@ export function CatMark({ size = 16, className }: IconProps) {
     </svg>
   );
 }
+
+export function Star(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z" />
+    </StrokeIcon>
+  );
+}
+
+export function StarFill(props: IconProps) {
+  return (
+    <FillIcon {...props}>
+      <path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z" />
+    </FillIcon>
+  );
+}

@@ -42,6 +42,11 @@ export interface LyricsCacheRow {
   fetchedAt: number;
 }
 
+export interface FavoriteRow {
+  eventId: string;
+  favoritedAt: number;
+}
+
 export interface ContributionRow {
   id?: number;
   recordId: string;
@@ -90,6 +95,7 @@ export class NtpDB extends Dexie {
   audioCache!: EntityTable<AudioCacheMeta, "key">;
   lyricsCache!: EntityTable<LyricsCacheRow, "key">;
   contributions!: EntityTable<ContributionRow, "id">;
+  favorites!: EntityTable<FavoriteRow, "eventId">;
 
   constructor(name = "nexttimeplayer") {
     super(name);
@@ -101,6 +107,9 @@ export class NtpDB extends Dexie {
       audioCache: "key, eventId",
       lyricsCache: "key",
       contributions: "++id, recordId",
+    });
+    this.version(2).stores({
+      favorites: "eventId, favoritedAt",
     });
   }
 }

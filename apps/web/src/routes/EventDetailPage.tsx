@@ -4,6 +4,7 @@ import { useIsDesktop } from "../app/useIsDesktop";
 import { ContributionPanel } from "../components/ContributionPanel";
 import { EmptyState } from "../components/EmptyState";
 import { EventTracks } from "../components/EventTracks";
+import { FavoriteToggleButton } from "../components/FavoriteButton";
 import { LinkList } from "../components/LinkList";
 import { NavBar } from "../components/NavBar";
 import { SetlistPanel } from "../components/SetlistPanel";
@@ -104,28 +105,34 @@ function EventDetail({ event }: { event: EventRecord }) {
           ].join(" · ") || "地点未知"}
         </p>
       </header>
-      {hasBiliVideo ? (
-        <div className="flex gap-3">
-          <Button
-            variant="tinted"
-            onClick={jumpToTracks}
-            className="min-h-12 min-w-0 flex-1 text-callout lg:flex-none lg:min-w-44 lg:px-6"
-          >
-            缓存现场音频
-          </Button>
-          <Button
-            variant="filled"
-            disabled={playerLoading}
-            onClick={() => {
-              void playEvent(event);
-              navigate("/player");
-            }}
-            className="min-h-12 min-w-0 flex-1 text-callout lg:flex-none lg:min-w-44 lg:px-6"
-          >
-            播放现场音频
-          </Button>
-        </div>
-      ) : null}
+      <div className="flex gap-3">
+        <FavoriteToggleButton
+          eventId={event.id}
+          className="min-h-12 min-w-0 flex-1 text-callout lg:flex-none lg:min-w-32 lg:px-6"
+        />
+        {hasBiliVideo ? (
+          <>
+            <Button
+              variant="tinted"
+              onClick={jumpToTracks}
+              className="min-h-12 min-w-0 flex-1 text-callout lg:flex-none lg:min-w-44 lg:px-6"
+            >
+              缓存现场音频
+            </Button>
+            <Button
+              variant="filled"
+              disabled={playerLoading}
+              onClick={() => {
+                void playEvent(event);
+                navigate("/player");
+              }}
+              className="min-h-12 min-w-0 flex-1 text-callout lg:flex-none lg:min-w-44 lg:px-6"
+            >
+              播放现场音频
+            </Button>
+          </>
+        ) : null}
+      </div>
       <InsetGroup
         title="歌单"
         action={
