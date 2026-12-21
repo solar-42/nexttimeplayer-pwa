@@ -40,10 +40,13 @@ export function prewarmTrack(
   const init: RequestInit = nativeHls ? {} : { headers: { Range: "bytes=0-0" } };
   const target = nativeHls ? `${url}&hls=1` : url;
   void fetchImpl(target, init)
-    .then((res) => res.body?.cancel().catch(() => undefined))
+    .then((res) => {
+      if (!res.ok && warmedAt.get(key) === now) warmedAt.delete(key);
+      return res.body?.cancel().catch(() => undefined);
+    })
     .catch(() => {
       // 预热失败不影响播放；清掉标记允许下次重试
-      warmedAt.delete(key);
+      if (warmedAt.get(key) === now) warmedAt.delete(key);
     });
 }
 

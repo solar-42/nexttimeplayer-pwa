@@ -75,6 +75,8 @@ describe("演出详情操作按钮", () => {
     await screen.findByText("长春站全场");
     const cache = screen.getByRole("button", { name: "缓存现场音频" });
     const play = screen.getByRole("button", { name: "播放现场音频" });
+    expect(cache.textContent).toBe("缓存");
+    expect(play.textContent).toBe("播放");
     expect(cache.compareDocumentPosition(play) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(cache.className).toContain("bg-accent-wash");
     expect(play.className).toContain("bg-accent-fill");

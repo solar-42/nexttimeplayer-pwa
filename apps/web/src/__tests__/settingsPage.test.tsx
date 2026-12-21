@@ -310,19 +310,44 @@ describe("应用版本卡片置顶与分享", () => {
     expect(screen.getByRole("link", { name: "使用说明" })).toHaveAttribute("href", "/help");
   });
 
-  it("copies the site link via clipboard and shows 已复制 feedback", async () => {
+  it.each(["shared", "cancelled"])("leaves clipboard untouched when native share is %s", async (outcome) => {
     const writeText = vi.fn(async () => undefined);
-    const share = vi.fn(async () => undefined);
+    const share = vi.fn(async () => {
+      if (outcome === "cancelled") throw new DOMException("cancel", "AbortError");
+    });
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     Object.defineProperty(navigator, "share", { value: share, configurable: true });
     renderSettings();
     await user.click(await screen.findByRole("button", { name: "点击分享应用" }));
+    expect(share).toHaveBeenCalledWith(expect.objectContaining({ url: "https://live.solar42.cc" }));
+    expect(writeText).not.toHaveBeenCalled();
+    Reflect.deleteProperty(navigator, "share");
+  });
+
+  it("offers explicit copy if native sharing fails without overwriting the clipboard", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(async () => undefined);
+    const share = vi.fn(async () => { throw new Error("failed"); });
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    Object.defineProperty(navigator, "share", { value: share, configurable: true });
+    renderSettings();
+    await user.click(await screen.findByRole("button", { name: "点击分享应用" }));
+    expect(writeText).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "复制链接" }));
     expect(writeText).toHaveBeenCalledWith("NextTimePlayer 房东的猫现场演出 https://live.solar42.cc");
-    expect(share).toHaveBeenCalledWith(
-      expect.objectContaining({ text: "NextTimePlayer 房东的猫现场演出 https://live.solar42.cc" }),
-    );
     expect(await screen.findByRole("button", { name: "已复制" })).toBeInTheDocument();
+    Reflect.deleteProperty(navigator, "share");
+  });
+
+  it("offers a manual copy when both clipboard methods fail", async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "share", { value: undefined, configurable: true });
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    document.execCommand = vi.fn(() => false);
+    renderSettings();
+    await user.click(await screen.findByRole("button", { name: "点击分享应用" }));
+    expect(await screen.findByText(/复制失败/)).toBeInTheDocument();
   });
 
   it("falls back to textarea execCommand when clipboard API fails", async () => {

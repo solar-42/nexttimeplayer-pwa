@@ -1,7 +1,7 @@
 {
   "name": "nexttimeplayer-pwa",
   "private": true,
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "基于 fddm 公共资料库的房东的猫现场演出 PWA 音频播放器",
   "packageManager": "pnpm@10.34.9",
   "engines": { "node": ">=22" },

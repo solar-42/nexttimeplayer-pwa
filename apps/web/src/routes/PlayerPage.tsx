@@ -18,6 +18,7 @@ export function PlayerPage() {
   const currentIndex = usePlayerStore((s) => s.currentIndex);
   const playing = usePlayerStore((s) => s.playing);
   const loading = usePlayerStore((s) => s.loading);
+  const recoveryPercent = usePlayerStore((s) => s.recoveryPercent);
   const position = usePlayerStore((s) => s.position);
   const duration = usePlayerStore((s) => s.duration);
   const error = usePlayerStore((s) => s.error);
@@ -99,7 +100,7 @@ export function PlayerPage() {
     return (
       <div className="space-y-4">
         {backHeader}
-        <EmptyState title="还没有播放队列" hint="打开演出的详情页，点击「播放现场音频」" />
+        <EmptyState title="还没有播放队列" hint="打开演出的详情页，点击「播放」" />
       </div>
     );
   }
@@ -132,7 +133,7 @@ export function PlayerPage() {
                   aria-hidden="true"
                   className="h-4 w-4 animate-spin rounded-full border-2 border-line border-t-accent"
                 />
-                缓冲中…
+                {recoveryPercent === null ? "缓冲中…" : `正在通过 Wi-Fi 缓存以恢复播放 · ${recoveryPercent}%`}
               </p>
             ) : null}
           </section>

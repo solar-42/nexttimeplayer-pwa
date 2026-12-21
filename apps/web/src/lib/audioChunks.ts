@@ -207,7 +207,7 @@ export async function* readAudioChunks(
         )) throw new Error("chunk_representation_mismatch");
         return candidate;
       } catch (err) {
-        if (options.signal?.aborted === true) throw abortError();
+        if (signal.aborted) throw signal.reason;
         if (err instanceof Error && err.message === "audio_too_large") throw err;
         lastError = err;
         if (attempt < attempts) await delay(retryDelayMs * attempt, signal);
@@ -245,23 +245,24 @@ export async function* readAudioChunks(
         const index = launched;
         launched += 1;
         const promise = fetchWithRetries(offsets[index] as number, expected);
-        // 预先挂 catch 避免未轮到 yield 的块先失败时 unhandled rejection；轮到时仍会抛
-        promise.catch(() => undefined);
+        // 后续块先耗尽重试时，立即取消前面的慢请求，保留首个失败原因。
+        void promise.catch((error) => group.abort(error));
         pending.set(index, promise);
       }
     };
     for (let index = 0; index < offsets.length; index += 1) {
-      throwIfAborted(options.signal);
+      signal.throwIfAborted();
       launchWindow(index);
       const chunk = await pending.get(index);
+      signal.throwIfAborted();
       pending.delete(index);
       if (chunk === undefined) throw new Error(`audio_chunk_failed:${offsets[index]}`);
       yield chunk;
     }
   } catch (err) {
-    group.abort();
-    throw err;
+    throw signal.aborted ? signal.reason : err;
   } finally {
+    group.abort();
     options.signal?.removeEventListener("abort", onOuterAbort);
   }
 }

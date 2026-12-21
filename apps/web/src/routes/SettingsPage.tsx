@@ -45,6 +45,9 @@ export function SettingsPage() {
   const [appUpdate, setAppUpdate] = useState<ServiceWorkerLike | null>(null);
   const [appUpdateStatus, setAppUpdateStatus] = useState<string | null>(null);
   const [appUpdateChecking, setAppUpdateChecking] = useState(false);
+  const [shareError, setShareError] = useState<"share" | "copy" | null>(null);
+  const themeEdited = useRef(false);
+  const accentEdited = useRef(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -60,8 +63,8 @@ export function SettingsPage() {
       setSavedCookie(row.biliCookie);
       setWakeLock(row.wakeLock);
       setAutoCacheOnWifi(row.autoCacheOnWifi);
-      setTheme(row.theme);
-      setAccent(row.accent);
+      if (!themeEdited.current) setTheme(row.theme);
+      if (!accentEdited.current) setAccent(row.accent);
     });
     void (async () => {
       const [rows, estimate] = await Promise.all([
@@ -103,6 +106,7 @@ export function SettingsPage() {
   };
 
   const changeTheme = (value: ThemePreference) => {
+    themeEdited.current = true;
     setTheme(value);
     setThemeMessage(null);
     void saveThemePreference(value).catch(() => {
@@ -111,6 +115,7 @@ export function SettingsPage() {
   };
 
   const changeAccent = (value: AccentId) => {
+    accentEdited.current = true;
     setAccent(value);
     setThemeMessage(null);
     void saveAccentPreference(value).catch(() => {
@@ -190,11 +195,16 @@ export function SettingsPage() {
   };
 
   const shareApp = async () => {
-    // 先同步调起系统分享（保住用户手势激活），同时复制分享文案到剪贴板
+    setShareError(null);
+    setLinkCopied(false);
     if (typeof navigator.share === "function") {
-      void navigator
-        .share({ title: SITE_NAME, text: SITE_SHARE_TEXT, url: SITE_URL })
-        .catch(() => undefined);
+      try {
+        await navigator.share({ title: SITE_NAME, text: "NextTimePlayer 房东的猫现场演出", url: SITE_URL });
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") return;
+        setShareError("share");
+      }
+      return;
     }
     await copySiteLink();
   };
@@ -219,7 +229,11 @@ export function SettingsPage() {
       }
       textarea.remove();
     }
-    if (!copied) return;
+    if (!copied) {
+      setShareError("copy");
+      return;
+    }
+    setShareError(null);
     setLinkCopied(true);
     if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setLinkCopied(false), 2000);
@@ -286,6 +300,15 @@ export function SettingsPage() {
               使用说明
             </Link>
           </div>
+          {shareError === "share" && (
+            <div role="alert" className="flex items-center gap-2 text-footnote text-ink-2">
+              系统分享不可用
+              <Button variant="tinted" onClick={() => void copySiteLink()}>复制链接</Button>
+            </div>
+          )}
+          {shareError === "copy" && (
+            <p role="alert" className="text-footnote text-danger">复制失败，请长按或选中上方链接手动复制。</p>
+          )}
         </div>
       </InsetGroup>
 
@@ -461,15 +484,15 @@ export function SettingsPage() {
             <p className="text-footnote text-ink-2">还没有缓存任何音频。</p>
           )}
           <div className="flex min-h-11 items-center justify-between gap-3">
-            <span className="text-body text-ink">仅在 Wi-Fi 下自动缓存暂停的曲目</span>
+            <span className="text-body text-ink">仅在 Wi-Fi 下自动缓存</span>
             <Switch
               checked={autoCacheOnWifi}
               onChange={(checked) => void toggleAutoCache(checked)}
-              aria-label="仅在 Wi-Fi 下自动缓存暂停的曲目"
+              aria-label="仅在 Wi-Fi 下自动缓存"
             />
           </div>
           {cacheMessage !== null ? <p className="text-success">{cacheMessage}</p> : null}
-          <p className="text-footnote text-ink-2">暂停 10 秒后才开始自动缓存。浏览器无法确认 Wi-Fi 时，可手动缓存。</p>
+          <p className="text-footnote text-ink-2">开启后，暂停 10 秒或播放反复卡住时，会尝试缓存整首音频。无法确认 Wi-Fi 或开启省流量模式时，可手动缓存。</p>
         </div>
       </InsetGroup>
 

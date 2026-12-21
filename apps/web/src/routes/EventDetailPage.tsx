@@ -9,7 +9,7 @@ import { LinkList } from "../components/LinkList";
 import { NavBar } from "../components/NavBar";
 import { SetlistPanel } from "../components/SetlistPanel";
 import { Skeleton } from "../components/Skeleton";
-import { ChevronLeft } from "../components/icons";
+import { ChevronLeft, Download, Play } from "../components/icons";
 import { Button } from "../components/ui/Button";
 import { InsetGroup } from "../components/ui/InsetGroup";
 import { isBilibiliUrl } from "../lib/bili";
@@ -105,30 +105,34 @@ function EventDetail({ event }: { event: EventRecord }) {
           ].join(" · ") || "地点未知"}
         </p>
       </header>
-      <div className="flex gap-3">
+      <div className="flex gap-2 sm:gap-3">
         <FavoriteToggleButton
           eventId={event.id}
-          className="min-h-12 min-w-0 flex-1 text-callout lg:flex-none lg:min-w-32 lg:px-6"
+          className="min-h-12 min-w-0 flex-1 whitespace-nowrap !px-1 text-callout lg:flex-none lg:min-w-32 lg:!px-6"
         />
         {hasBiliVideo ? (
           <>
             <Button
               variant="tinted"
+              aria-label="缓存现场音频"
               onClick={jumpToTracks}
-              className="min-h-12 min-w-0 flex-1 text-callout lg:flex-none lg:min-w-44 lg:px-6"
+              className="min-h-12 min-w-0 flex-1 whitespace-nowrap !px-1 text-callout lg:flex-none lg:min-w-44 lg:!px-6"
             >
-              缓存现场音频
+              <Download size={17} />
+              缓存
             </Button>
             <Button
               variant="filled"
+              aria-label="播放现场音频"
               disabled={playerLoading}
               onClick={() => {
                 void playEvent(event);
                 navigate("/player");
               }}
-              className="min-h-12 min-w-0 flex-1 text-callout lg:flex-none lg:min-w-44 lg:px-6"
+              className="min-h-12 min-w-0 flex-[1.15] whitespace-nowrap !px-1 text-callout lg:flex-none lg:min-w-44 lg:!px-6"
             >
-              播放现场音频
+              <Play size={17} />
+              播放
             </Button>
           </>
         ) : null}

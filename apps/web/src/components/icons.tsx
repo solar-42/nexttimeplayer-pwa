@@ -115,6 +115,14 @@ export function ChevronRight(props: IconProps) {
   );
 }
 
+export function Download(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+    </StrokeIcon>
+  );
+}
+
 export function Play(props: IconProps) {
   return (
     <FillIcon {...props}>

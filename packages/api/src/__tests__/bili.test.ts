@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApiApp } from "../catalog";
 
 type Route = {
@@ -907,6 +907,24 @@ describe("bili native HLS", () => {
     }]);
     return { app: createApiApp({ fetchUpstream: upstream }), calls };
   }
+
+  it("reuses the warmed playlist only within its TTL and quality", async () => {
+    const { app, calls } = setup();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    try {
+      const manifest = await (await app.request(query)).text();
+      expect(manifest).toContain("#EXTM3U");
+      expect(await (await app.request(query)).text()).toBe(manifest);
+      expect(calls.filter((c) => c.url === AUDIO_HIGH)).toHaveLength(1);
+      await app.request(query.replace("q=high", "q=low"));
+      expect(calls.some((c) => c.url === AUDIO_LOW)).toBe(true);
+      clock.mockReturnValue(302_000);
+      await app.request(query);
+      expect(calls.filter((c) => c.url === AUDIO_HIGH)).toHaveLength(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 
   it("builds a VOD playlist from the index and serves each part with a small bounded upstream range", async () => {
     const { app, calls } = setup();

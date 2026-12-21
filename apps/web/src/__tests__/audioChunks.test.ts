@@ -220,6 +220,29 @@ describe("readAudioChunks", () => {
     expect(chunks.at(-1)).toBe(total % (2 * 1024 * 1024));
   });
 
+  it("cancels earlier slow requests as soon as a later chunk fails and preserves the cause", async () => {
+    const ranged = rangedFetch(Array.from({ length: 20 }, () => 1));
+    let cancelled = false;
+    const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
+      if (rangeOf(init) === "bytes=8-11") return new Response(null, { status: 502 });
+      if (rangeOf(init) === "bytes=4-7") {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, 100);
+          init?.signal?.addEventListener("abort", () => {
+            cancelled = true;
+            clearTimeout(timer);
+            reject(new DOMException("cancelled", "AbortError"));
+          });
+        });
+      }
+      return ranged(url, init);
+    });
+    await expect(collectAudio(SOURCE, { fetchImpl, chunkBytes: 4, attempts: 1 }))
+      .rejects.toThrow("audio_chunk_failed:8:HTTP 502");
+    expect(cancelled).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+  });
+
   it("downloads remaining chunks with bounded concurrency and yields in order", async () => {
     const file = Array.from({ length: 40 }, (_, i) => i + 1);
     let inFlight = 0;

@@ -79,7 +79,7 @@ export function EventTracks({ event }: { event: EventRecord }) {
       }
       const queue = buildQueue(event.id, sources, event.data.setlist);
       setTracks(queue);
-      // 详情页渲染后预热第一首：点「播放现场音频」时服务端缓存已就绪
+      // 详情页渲染后预热第一首：减少点「播放」后的等待
       const first = queue[0];
       if (first !== undefined) {
         void getSettings()

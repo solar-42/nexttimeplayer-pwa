@@ -17,6 +17,7 @@ export interface PlayerState {
   currentIndex: number;
   playing: boolean;
   loading: boolean;
+  recoveryPercent: number | null;
   position: number;
   duration: number;
   buffered: number;
@@ -41,6 +42,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentIndex: -1,
   playing: false,
   loading: false,
+  recoveryPercent: null,
   position: 0,
   duration: 0,
   buffered: 0,
@@ -155,9 +157,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   toggle() {
     const { currentIndex, queue } = get();
     if (currentIndex < 0 || queue[currentIndex] === undefined) return;
+    if (stallCacheController !== null) {
+      pausePlayback();
+      return;
+    }
     if (audio.getAttribute("src") === null) {
       // 会话恢复后 audio 还没有播放源，先装载当前曲目而不是对空 src 调 play()
-      void loadCurrent();
+      void loadCurrent(get().position);
       return;
     }
     if (audio.paused) resumePlayback();
@@ -191,6 +197,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   seek(seconds) {
+    if (stallCacheController !== null) {
+      set({ position: Math.max(0, Math.min(seconds, get().duration || seconds)) });
+      return;
+    }
     // seek 恢复期 currentTime 本就不前进，重置卡死计时避免误杀
     notePositionProgress();
     const { duration } = get();
@@ -262,6 +272,8 @@ const FALLBACK_HINT = "部分网络或地区可能无法访问，去 B站 看原
 // 导出仅供测试缩短 15s 时序
 export const PLAYER_TIMINGS = {
   watchdogMs: 15_000,
+  startupMaxMs: 45_000,
+  recoveryCacheMs: 45_000,
   autoCacheMs: 10_000,
   // currentTime 卡死检测：播放意图下位置连续 stallMs 不前进判定卡死，
   // 每 stallCheckMs 检查一次（与初始缓冲看门狗共用同一只定时器）
@@ -271,6 +283,8 @@ export const PLAYER_TIMINGS = {
 
 let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
 let loadToken = 0;
+let wantsPlayback = false;
+let startupDeadline = 0;
 let retried = false;
 let lastTrackKey: string | null = null;
 let lastEventRequest: EventRecord | null = null;
@@ -313,48 +327,77 @@ function clearAutoCache(): void {
   autoCacheController = null;
 }
 
-function stopCurrentStream(): void {
+function suspendMonitoring(): void {
+  wantsPlayback = false;
   clearWatchdog();
-  clearAutoCache();
   stallCacheController?.abort();
   stallCacheController = null;
-  onlineTrack = null;
   setStreamingTrack(null);
+  usePlayerStore.setState({ recoveryPercent: null });
+}
+
+function stopCurrentStream(): void {
+  suspendMonitoring();
+  clearAutoCache();
+  onlineTrack = null;
 }
 
 function resumePlayback(): void {
+  if (stallCacheController !== null) return;
+  if (!audio.getAttribute("src")) {
+    void loadCurrent(usePlayerStore.getState().position);
+    return;
+  }
+  wantsPlayback = true;
+  startupDeadline = Date.now() + PLAYER_TIMINGS.startupMaxMs;
   const token = loadToken;
   clearAutoCache();
   notePositionProgress();
   armWatchdog(token);
   setStreamingTrack(onlineTrack);
   void audio.play().catch(() => {
-    if (token === loadToken && audio.paused) setStreamingTrack(null);
+    if (token === loadToken && audio.paused) suspendMonitoring();
   });
 }
 
+// 自动下载仅允许已确认的 Wi-Fi，网络切换时只撤销自己的缓存订阅。
+async function cacheOnWifi(track: Track, controller: AbortController, recovery: boolean): Promise<void> {
+  const connection = getNetworkInformation();
+  const allowed = () => connection?.type === "wifi" && connection.saveData !== true && navigator.onLine !== false;
+  if (!connection || !allowed()) return;
+  const settings = await getSettings();
+  if (!settings.autoCacheOnWifi || !allowed()) return;
+  controller.signal.throwIfAborted();
+  const checkNetwork = (): void => { if (!allowed()) controller.abort(); };
+  connection.addEventListener?.("change", checkNetwork);
+  try {
+    await cacheTrack(track, {
+      signal: controller.signal,
+      onProgress: recovery ? (received, total) => {
+        if (total && stallCacheController === controller && !controller.signal.aborted) {
+          usePlayerStore.setState({ recoveryPercent: Math.floor(received * 100 / total) });
+        }
+      } : undefined,
+    });
+    if (recovery && stallCacheController === controller && !controller.signal.aborted) streamFallback = false;
+  } finally {
+    connection.removeEventListener?.("change", checkNetwork);
+  }
+}
+
 function pausePlayback(): void {
+  const recovering = stallCacheController !== null;
+  suspendMonitoring();
   audio.pause();
-  clearWatchdog();
-  stallCacheController?.abort();
-  stallCacheController = null;
-  setStreamingTrack(null);
   usePlayerStore.setState({ playing: false, loading: false });
   clearAutoCache();
   const track = onlineTrack;
-  if (track === null || audio.ended) return;
+  if (track === null || audio.ended || recovering) return;
   autoCacheTimer = setTimeout(() => {
     autoCacheTimer = null;
     const controller = new AbortController();
     autoCacheController = controller;
-    void (async () => {
-      const connection = getNetworkInformation();
-      if (connection?.type !== "wifi" || connection.saveData === true) return;
-      const settings = await getSettings();
-      if (settings.autoCacheOnWifi && audio.paused && track === onlineTrack && !controller.signal.aborted) {
-        await cacheTrack(track, { signal: controller.signal });
-      }
-    })().catch(() => undefined).finally(() => {
+    void cacheOnWifi(track, controller, false).catch(() => undefined).finally(() => {
       if (autoCacheController === controller) autoCacheController = null;
     });
   }, PLAYER_TIMINGS.autoCacheMs);
@@ -378,7 +421,7 @@ function fallbackFromHls(): boolean {
   if (!hlsFallback) {
     hlsFallback = true;
     // 旧曲目播放位置不能覆盖尚未应用的恢复位置。
-    void loadCurrent(recoveryPosition ?? audio.currentTime);
+    void loadCurrent(recoveryPosition ?? audio.currentTime, canplaySeen ? undefined : startupDeadline);
   }
   return true;
 }
@@ -387,7 +430,7 @@ function fallbackFromHls(): boolean {
 // 2) 分块整轨缓存后走离线缓存播放（绕开渐进式管线；离线源卡死则反向切在线）
 // 3) failPlayback。HLS 源第一级先降级渐进式流。
 function recoverFromStall(token: number): void {
-  const position = audio.currentTime;
+  const position = recoveryPosition ?? audio.currentTime;
   const src = audio.currentSrc || audio.src;
   stallRecoveries += 1;
   if (stallRecoveries === 1) {
@@ -410,83 +453,76 @@ function recoverFromStall(token: number): void {
       failPlayback();
       return;
     }
-    usePlayerStore.setState({ loading: true });
+    const connection = getNetworkInformation();
+    if (connection?.type !== "wifi" || connection.saveData || navigator.onLine === false) {
+      void loadCurrent(position);
+      return;
+    }
+    // 先释放在线流，避免 cacheTrack 被同曲播放优先策略拦截。
     const controller = new AbortController();
     stallCacheController = controller;
-    void cacheTrack(track, { signal: controller.signal })
-      .then(() => {
-        if (token !== loadToken || controller.signal.aborted) return;
-        void loadCurrent(position);
-      })
-      .catch(() => {
-        if (token !== loadToken || controller.signal.aborted) return;
-        // 分块缓存也失败：带 cache-bust 语义重连一次（loadCurrent 重新解析流地址），
-        // 再卡死由下一级 failPlayback 收尾
-        void loadCurrent(position);
-      })
-      .finally(() => {
-        if (stallCacheController === controller) stallCacheController = null;
-      });
+    setStreamingTrack(null);
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    usePlayerStore.setState({ loading: true, playing: true, position, recoveryPercent: 0 });
+    const timer = setTimeout(() => controller.abort(), PLAYER_TIMINGS.recoveryCacheMs);
+    void cacheOnWifi(track, controller, true).catch(() => undefined).finally(() => {
+      clearTimeout(timer);
+      // 切歌或主动暂停时放弃恢复。超时、断网、缓存失败则再尝试一次在线流。
+      if (token !== loadToken || stallCacheController !== controller || !wantsPlayback) return;
+      stallCacheController = null;
+      void loadCurrent(usePlayerStore.getState().position);
+    });
     return;
   }
   failPlayback();
 }
 
+// 每次装载只启动一个检查循环。waiting/canplay/playing 抖动不能延长超时。
 function armWatchdog(token: number): void {
   clearWatchdog();
   let lastBufferedEnd = bufferedEndOf(audio);
-  let stalledTicks = 0;
+  let lastBufferAt = Date.now();
+  const schedule = (): void => {
+    watchdogTimer = setTimeout(tick, Math.min(PLAYER_TIMINGS.stallCheckMs, PLAYER_TIMINGS.watchdogMs));
+  };
   const tick = (): void => {
     watchdogTimer = null;
-    if (token !== loadToken) return;
+    if (token !== loadToken || !wantsPlayback || audio.ended) return;
     const now = Date.now();
-    // currentTime 卡死检测：已 canplay、播放意图下位置连续 stallMs 不前进。
-    // 缓冲在涨也照样判（Chrome 管线卡死正是数据进了、位置不动）；
-    // 暂停/ended/seek 恢复期由 paused 与 notePositionProgress 排除。
-    if (canplaySeen && !audio.paused && !audio.ended) {
-      if (Math.abs(audio.currentTime - lastProgressPosition) > 0.05) {
-        notePositionProgress();
-      } else if (now - lastProgressAt >= PLAYER_TIMINGS.stallMs) {
+    if (!canplaySeen && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) markReady();
+    if (canplaySeen) {
+      if (audio.paused) return;
+      if (Math.abs(audio.currentTime - lastProgressPosition) > 0.05) notePositionProgress();
+      else if (now - lastProgressAt >= PLAYER_TIMINGS.stallMs) {
         recoverFromStall(token);
         return;
       }
-      watchdogTimer = setTimeout(tick, PLAYER_TIMINGS.stallCheckMs);
-      return;
+    } else {
+      // 首播有进展可延长单次等待，但 HLS 降级和直连重试共用总期限。
+      if (now >= startupDeadline) {
+        failPlayback();
+        return;
+      }
+      const end = bufferedEndOf(audio);
+      if (end > lastBufferedEnd) {
+        lastBufferedEnd = end;
+        lastBufferAt = now;
+      } else if (now - lastBufferAt >= PLAYER_TIMINGS.watchdogMs) {
+        if (fallbackFromHls()) return;
+        if (retried) failPlayback();
+        else {
+          retried = true;
+          if (audio.src.startsWith(OFFLINE_ORIGIN)) streamFallback = true;
+          void loadCurrent(recoveryPosition ?? audio.currentTime, startupDeadline);
+        }
+        return;
+      }
     }
-    // 数据已就绪（canplay 早于武装时清理落空，或清理与时序竞争）不得重启健康播放
-    if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
-    // Safari 逐段拉流每段都有 TTFB：只要缓冲还在增长就说明流仍在推进，重新计时而不是判死
-    const bufferedEnd = bufferedEndOf(audio);
-    const src = audio.currentSrc || audio.src;
-    const streamSrc = src !== "" && !src.startsWith(OFFLINE_ORIGIN);
-    if (bufferedEnd > lastBufferedEnd) {
-      lastBufferedEnd = bufferedEnd;
-      stalledTicks = 0;
-      watchdogTimer = setTimeout(tick, PLAYER_TIMINGS.watchdogMs);
-      return;
-    }
-    stalledTicks += 1;
-    if (fallbackFromHls()) return;
-    if (stalledTicks === 1 && !retried && streamSrc) {
-      retried = true;
-      recoveryPosition = audio.currentTime;
-      audio.load();
-      void audio.play().catch(() => undefined);
-      lastBufferedEnd = 0;
-      stalledTicks = 0;
-      watchdogTimer = setTimeout(tick, PLAYER_TIMINGS.watchdogMs);
-      return;
-    }
-    if (stalledTicks >= 2) {
-      failPlayback();
-      return;
-    }
-    watchdogTimer = setTimeout(tick, PLAYER_TIMINGS.watchdogMs);
+    schedule();
   };
-  watchdogTimer = setTimeout(
-    tick,
-    canplaySeen ? PLAYER_TIMINGS.stallCheckMs : PLAYER_TIMINGS.watchdogMs,
-  );
+  schedule();
 }
 
 function seekBy(offset: number): void {
@@ -528,7 +564,7 @@ function updateMediaSession(track: Track, eventTitle: string): void {
   }
 }
 
-async function loadCurrent(position = 0): Promise<void> {
+async function loadCurrent(position = 0, deadline?: number): Promise<void> {
   const state = usePlayerStore.getState();
   const track = state.queue[state.currentIndex];
   if (track === undefined) return;
@@ -545,7 +581,7 @@ async function loadCurrent(position = 0): Promise<void> {
   setStreamingTrack(track);
   audio.pause();
   recoveryPosition = position > 0 ? position : null;
-  usePlayerStore.setState({ loading: true, error: null, position, buffered: 0, duration: track.durationSeconds });
+  usePlayerStore.setState({ loading: true, playing: false, error: null, position, buffered: 0, duration: track.durationSeconds });
   updateMediaSession(track, state.eventTitle);
   const settings = await getSettings().catch(() => null);
   if (token !== loadToken) return;
@@ -563,26 +599,30 @@ async function loadCurrent(position = 0): Promise<void> {
   audio.load();
   // 看门狗必须在 await play() 之前武装：流卡住时 play() 的 promise 可能永不结算，
   // 若在其后武装则看门狗永不触发，用户将一直停留在 loading
+  wantsPlayback = true;
+  startupDeadline = deadline ?? Date.now() + PLAYER_TIMINGS.startupMaxMs;
   armWatchdog(token);
   try {
     await audio.play();
   } catch (err) {
     // 手势策略拒绝自动播放：流本身可能健康，保持暂停等待用户手势；看门狗重试只对卡流有意义
     if (token === loadToken && err instanceof DOMException && err.name === "NotAllowedError") {
-      clearWatchdog();
-      setStreamingTrack(null);
+      suspendMonitoring();
       usePlayerStore.setState({ loading: false });
     }
   }
 }
 
-audio.addEventListener("canplay", () => {
-  // 不再清除看门狗：转入 currentTime 卡死监测（管线卡死时缓冲在涨、位置不动）
-  canplaySeen = true;
-  notePositionProgress();
-  armWatchdog(loadToken);
+function markReady(): void {
+  if (!wantsPlayback || stallCacheController !== null) return;
+  if (!canplaySeen) {
+    canplaySeen = true;
+    notePositionProgress();
+  }
   usePlayerStore.setState({ loading: false });
-});
+}
+
+audio.addEventListener("canplay", markReady);
 audio.addEventListener("loadedmetadata", () => {
   if (Number.isFinite(audio.duration) && audio.duration > 0) {
     usePlayerStore.setState({ duration: audio.duration });
@@ -596,7 +636,7 @@ audio.addEventListener("seeking", () => {
   notePositionProgress();
 });
 audio.addEventListener("timeupdate", () => {
-  usePlayerStore.setState({ position: audio.currentTime });
+  if (!stallCacheController && recoveryPosition === null) usePlayerStore.setState({ position: audio.currentTime });
 });
 audio.addEventListener("progress", () => {
   const { buffered } = audio;
@@ -604,41 +644,42 @@ audio.addEventListener("progress", () => {
   usePlayerStore.setState({ buffered: buffered.end(buffered.length - 1) });
 });
 audio.addEventListener("play", () => {
+  if (stallCacheController !== null || usePlayerStore.getState().currentIndex < 0) return;
+  if (!wantsPlayback) {
+    wantsPlayback = true;
+    startupDeadline = Date.now() + PLAYER_TIMINGS.startupMaxMs;
+    notePositionProgress();
+    armWatchdog(loadToken);
+  }
   clearAutoCache();
   setStreamingTrack(onlineTrack);
   usePlayerStore.setState({ playing: true, error: null });
 });
 audio.addEventListener("pause", () => {
-  usePlayerStore.setState({ playing: false });
+  // 忽略更换源时排队的旧 pause，以及为整轨缓存主动释放流产生的 pause。
+  if (!audio.paused || audio.ended || audio.error || stallCacheController !== null || !wantsPlayback) return;
+  suspendMonitoring();
+  usePlayerStore.setState({ playing: false, loading: false });
 });
 audio.addEventListener("waiting", () => {
-  usePlayerStore.setState({ loading: true });
-  // 重新武装以便用当前时序参数检查；不重置位置基线，卡死计时从最后前进时刻算
-  armWatchdog(loadToken);
+  if (wantsPlayback && !stallCacheController) usePlayerStore.setState({ loading: true });
 });
 audio.addEventListener("playing", () => {
-  canplaySeen = true;
-  notePositionProgress();
-  armWatchdog(loadToken);
-  usePlayerStore.setState({ loading: false });
+  if (!wantsPlayback || stallCacheController !== null) return;
+  markReady();
   // 当前曲目已出声再预热下一首，避免与首播抢带宽
   const { queue, currentIndex } = usePlayerStore.getState();
   const next = queue[currentIndex + 1];
   if (next !== undefined) prewarmTrack(next.bvid, next.cid, lastQuality);
 });
 audio.addEventListener("error", () => {
-  if (usePlayerStore.getState().currentIndex < 0 || fallbackFromHls()) return;
+  if (!wantsPlayback || stallCacheController || usePlayerStore.getState().currentIndex < 0 || fallbackFromHls()) return;
   const src = audio.currentSrc || audio.src;
-  if (!retried && src.startsWith(OFFLINE_ORIGIN)) {
-    // 元数据还在但缓存条目可能已被系统回收（Safari 按存储压力清 Cache Storage）：换在线地址重试
-    retried = true;
-    streamFallback = true;
-    void loadCurrent();
-    return;
-  }
   if (!retried) {
+    // 元数据仍在但缓存条目可能已被系统回收，改用在线地址。
+    if (src.startsWith(OFFLINE_ORIGIN)) streamFallback = true;
     retried = true;
-    void loadCurrent(audio.currentTime);
+    void loadCurrent(recoveryPosition ?? audio.currentTime, canplaySeen ? undefined : startupDeadline);
     return;
   }
   failPlayback();

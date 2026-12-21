@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export interface NetworkInformationLike {
+export interface NetworkInformationLike extends Partial<Pick<EventTarget, "addEventListener" | "removeEventListener">> {
   type?: string;
   saveData?: boolean;
 }

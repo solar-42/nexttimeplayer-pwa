@@ -315,14 +315,13 @@ describe("在线流卡死恢复", () => {
 
   it("restores the playhead after reloading a stalled online stream", async () => {
     const audio = getPlayerAudio();
-    await usePlayerStore.getState().playEvent(event, 0);
-    await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
-    audio.dispatchEvent(new Event("canplay"));
-    PLAYER_TIMINGS.watchdogMs = 20;
     // canplay 后看门狗转入 currentTime 卡死监测：缩短其时序并模拟播放意图
     PLAYER_TIMINGS.stallMs = 20;
     PLAYER_TIMINGS.stallCheckMs = 10;
     Object.defineProperty(audio, "paused", { configurable: true, get: () => false });
+    await usePlayerStore.getState().playEvent(event, 0);
+    await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
+    audio.dispatchEvent(new Event("canplay"));
     audio.currentTime = 83;
     const loadCalls = vi.mocked(audio.load).mock.calls.length;
     vi.mocked(audio.load).mockImplementation(() => { audio.currentTime = 0; });
@@ -692,6 +691,7 @@ describe("WebKit 在线播放", () => {
   it("shows loading feedback again when playback stalls after initial readiness", async () => {
     await usePlayerStore.getState().playEvent(event, 0);
     const audio = getPlayerAudio();
+    await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
     audio.dispatchEvent(new Event("canplay"));
     expect(usePlayerStore.getState().loading).toBe(false);
     audio.dispatchEvent(new Event("waiting"));
@@ -723,10 +723,13 @@ describe("WebKit 在线播放", () => {
 });
 
 describe("currentTime 卡死自愈", () => {
+  const timings = { ...PLAYER_TIMINGS };
   afterEach(() => {
-    PLAYER_TIMINGS.watchdogMs = 15_000;
-    PLAYER_TIMINGS.stallMs = 8_000;
-    PLAYER_TIMINGS.stallCheckMs = 1_000;
+    Object.assign(PLAYER_TIMINGS, timings);
+    Reflect.deleteProperty(getPlayerAudio(), "paused");
+    Reflect.deleteProperty(navigator, "connection");
+    vi.unstubAllGlobals();
+    vi.mocked(getCachedMeta).mockResolvedValue(undefined);
   });
 
   async function startPlaying(): Promise<HTMLAudioElement> {
@@ -794,23 +797,124 @@ describe("currentTime 卡死自愈", () => {
     }
   });
 
-  it("falls back to chunk cache on the second stall, then fails on the third", async () => {
+  it("does not restart after a system pause with no buffered data", async () => {
     const audio = await startPlaying();
+    audio.pause();
+    audio.dispatchEvent(new Event("pause"));
+    audio.dispatchEvent(new Event("waiting"));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    expect(usePlayerStore.getState().loading).toBe(false);
+  });
+
+  it("does not reset the stall deadline on repeated readiness events without progress", async () => {
+    const audio = await startPlaying();
+    const timer = setInterval(() => {
+      for (const name of ["waiting", "canplay", "playing"]) audio.dispatchEvent(new Event(name));
+    }, 15);
     try {
-      // 第一级：重连
-      await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      // 重连后再次 canplay 但位置仍不动 → 第二级分块整轨缓存
-      audio.dispatchEvent(new Event("canplay"));
-      audio.dispatchEvent(new Event("playing"));
-      await vi.waitFor(() => expect(cacheTrack).toHaveBeenCalled(), { timeout: 2_000 });
-      // 缓存完成重装后第三次卡死 → 报错收尾
-      await vi.waitFor(() => expect(audio.src).toContain("cid=222"));
-      audio.dispatchEvent(new Event("canplay"));
-      audio.dispatchEvent(new Event("playing"));
-      await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"), { timeout: 2_000 });
+      await vi.waitFor(() => expect(vi.mocked(audio.play).mock.calls.length).toBeGreaterThan(1), { timeout: 400 });
     } finally {
-      Reflect.deleteProperty(audio, "paused");
+      clearInterval(timer);
     }
+  });
+
+  it("limits initial buffering even while data trickles in and waiting repeats", async () => {
+    Object.assign(PLAYER_TIMINGS, { watchdogMs: 60, startupMaxMs: 160, stallCheckMs: 10 });
+    const audio = getPlayerAudio();
+    let end = 0;
+    Object.defineProperty(audio, "buffered", { configurable: true, get: () => ({ length: 1, end: () => end }) });
+    const timer = setInterval(() => {
+      end += 0.1;
+      audio.dispatchEvent(new Event("waiting"));
+    }, 10);
+    try {
+      await usePlayerStore.getState().playEvent(event, 0);
+      await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"), { timeout: 450 });
+    } finally {
+      clearInterval(timer);
+      Reflect.deleteProperty(audio, "buffered");
+    }
+  });
+
+  async function secondStall() {
+    const audio = await startPlaying();
+    await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(2));
+    audio.currentTime = 35;
+    audio.dispatchEvent(new Event("canplay"));
+    audio.dispatchEvent(new Event("playing"));
+    return audio;
+  }
+
+  it.each([
+    [undefined, true],
+    [{ type: "cellular" }, true],
+    [{ type: "wifi", saveData: true }, true],
+    [{ type: "wifi" }, false],
+  ] as const)("avoids whole-track recovery on %o with auto cache %s", async (connection, enabled) => {
+    Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
+    await db.settings.put({ ...DEFAULT_SETTINGS, autoCacheOnWifi: enabled });
+    const audio = await secondStall();
+    await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(3));
+    expect(cacheTrack).not.toHaveBeenCalled();
+    audio.dispatchEvent(new Event("playing"));
+    await vi.waitFor(() => expect(usePlayerStore.getState().error).toContain("B站"));
+  });
+
+  it("ignores the previous source's queued pause while preparing the next track", async () => {
+    const audio = await startPlaying();
+    usePlayerStore.getState().next();
+    audio.dispatchEvent(new Event("pause"));
+    await vi.waitFor(() => expect(audio.src).toContain("cid=111"));
+  });
+
+  it.each(["pause", "next", "cellular", "timeout"])("cancels recovery without stale playback on %s", async (action) => {
+    if (action === "timeout") PLAYER_TIMINGS.recoveryCacheMs = 80;
+    const connection = Object.assign(new EventTarget(), { type: "wifi" });
+    Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
+    vi.mocked(cacheTrack).mockImplementationOnce((_track, options) =>
+      new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(options.signal?.reason))),
+    );
+    const audio = await secondStall();
+    await vi.waitFor(() => expect(cacheTrack).toHaveBeenCalledTimes(1));
+    if (action === "next") usePlayerStore.getState().next();
+    else if (action === "pause") usePlayerStore.getState().toggle();
+    else if (action === "timeout") {
+      await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(3));
+      expect(usePlayerStore.getState().recoveryPercent).toBeNull();
+    } else {
+      connection.type = "cellular";
+      connection.dispatchEvent(new Event("change"));
+    }
+    expect(vi.mocked(cacheTrack).mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    if (action === "pause") {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(audio.play).toHaveBeenCalledTimes(2);
+      expect(usePlayerStore.getState().loading).toBe(false);
+      expect(usePlayerStore.getState().position).toBe(35);
+    } else {
+      await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(3));
+      expect(audio.src).toContain(action === "next" ? "cid=111" : "cid=222");
+    }
+  });
+
+  it("releases streaming priority, writes real chunks and resumes from offline storage on Wi-Fi", async () => {
+    const actual = await vi.importActual<typeof import("../lib/audioCache")>("../lib/audioCache");
+    vi.mocked(cacheTrack).mockImplementationOnce(actual.cacheTrack);
+    vi.mocked(getCachedMeta).mockImplementation(actual.getCachedMeta);
+    Object.defineProperty(navigator, "connection", { configurable: true, value: { type: "wifi" } });
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(new Uint8Array([1, 2, 3]), {
+      status: 206, headers: { "content-range": "bytes 0-2/3", "content-type": "audio/mp4" },
+    }));
+    vi.stubGlobal("fetch", fetchImpl);
+    const audio = await secondStall();
+    await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(3));
+    const key = audioCacheKey("BV1Md4y1T7VW", "222");
+    expect(audio.src).toBe(key);
+    expect(fetchImpl.mock.calls.some(([url]) => String(url).includes("chunk=1"))).toBe(true);
+    expect((await (await caches.match(key))?.arrayBuffer())?.byteLength).toBe(3);
+    audio.currentTime = 0;
+    audio.dispatchEvent(new Event("loadedmetadata"));
+    expect(audio.currentTime).toBe(35);
   });
 });

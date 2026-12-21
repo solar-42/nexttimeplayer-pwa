@@ -30,6 +30,8 @@ const AUDIO_TTFB_MS = 5_000;
 const AUDIO_CHUNK_MS = 30_000;
 const AUDIO_HEDGE_MS = 800;
 const HLS_PART_CACHE_CONTROL = "public, max-age=86400, immutable";
+const PLAYLIST_TTL_MS = 5 * 60 * 1000;
+const PLAYLIST_CACHE_LIMIT = 16;
 const AUDIO_CHUNK_MAX_BYTES = 8 * 1024 * 1024;
 const CHUNK_RANGE_RE = /^bytes=(\d{1,10})-(\d{1,10})$/;
 const CHUNK_CONTENT_RANGE_RE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i;
@@ -134,6 +136,11 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
   };
 
   const audioCache = new Map<string, { urls: string[]; expiresAt: number; representation: string }>();
+  // 只复用同一次 playurl 解析生成的清单，签名过期或重新解析后 urls 引用会变化。
+  const playlists = new Map<string, { urls: string[]; expiresAt: number; text: string }>();
+  const playlistResponse = (text: string): Response => new Response(text, {
+    headers: { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-store" },
+  });
   // B站 CDN 个别镜面对 CF 出口处于黑洞状态（首字节无限挂起），冷却期内排到候选末尾
   const badHosts = new Map<string, number>();
 
@@ -619,6 +626,11 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
       if (hls === "part" && representation !== expectedRepresentation) return jsonError(502, "audio_changed");
       const signal = c.req.raw.signal;
       let currentUrls = first.urls;
+      const playlistKey = `${bvid}:${cid}:${q}`;
+      if (hls === "1") {
+        const hit = playlists.get(playlistKey);
+        if (hit && hit.urls === currentUrls && hit.expiresAt > Date.now()) return playlistResponse(hit.text);
+      }
       let pickedChunk = await pickAudioChunk(currentUrls, start, end, chunkMs, signal);
       if (pickedChunk.kind === "stale") {
         audioCache.delete(`${bvid}:${cid}:${q}`);
@@ -652,9 +664,13 @@ export function mountBiliRoutes(app: Hono<AppBindings>, deps: BiliDeps = {}): vo
           }
         }
         if (playlist === null) return jsonError(415, "hls_unsupported");
-        return new Response(playlist, {
-          headers: { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-store" },
-        });
+        playlists.delete(playlistKey);
+        if (playlists.size >= PLAYLIST_CACHE_LIMIT) {
+          const oldest = playlists.keys().next().value;
+          if (oldest !== undefined) playlists.delete(oldest);
+        }
+        playlists.set(playlistKey, { urls: currentUrls, expiresAt: Date.now() + PLAYLIST_TTL_MS, text: playlist });
+        return playlistResponse(playlist);
       }
       if (hls === "part") {
         if (payload.total !== Number(expectedTotal) || payload.bytes.byteLength !== end - start + 1) {

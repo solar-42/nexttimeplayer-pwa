@@ -27,6 +27,14 @@ describe("prewarmTrack", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("allows retry after an HTTP error", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, { status: 502 }));
+    prewarmTrack("BV1Md4y1T7VW", "111", "high", { fetchImpl });
+    await Promise.resolve();
+    prewarmTrack("BV1Md4y1T7VW", "111", "high", { fetchImpl });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("allows retry after a failed prewarm", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
