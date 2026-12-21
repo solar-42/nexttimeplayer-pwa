@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title description">
+  <title id="title">Solar42 — original black-hole avatar tracing</title>
+  <desc id="description">A local vector tracing of the user-selected original avatar. Dark central shadow, warm-white photon rim, bent upper light arc and diagonal accretion disk. This is a derivative preview, not a copyright-cleared replacement.</desc>
+  <defs>
+    <radialGradient id="space" cx="49%" cy="51%" r="69%">
+      <stop offset="0" stop-color="#101714"/><stop offset=".56" stop-color="#060C0B"/><stop offset="1" stop-color="#010302"/>
+    </radialGradient>
+    <linearGradient id="central-shadow" x1="505" y1="350" x2="505" y2="756" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#03090A"/><stop offset=".35" stop-color="#040B0B"/><stop offset=".85" stop-color="#30342C"/><stop offset="1" stop-color="#111813"/>
+    </linearGradient>
+    <linearGradient id="upper-light" x1="360" y1="180" x2="525" y2="667" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#BD946F"/><stop offset=".28" stop-color="#D9BA92"/><stop offset=".66" stop-color="#F4DDB5"/><stop offset="1" stop-color="#FFE6BD"/>
+    </linearGradient>
+    <linearGradient id="lower-light" x1="293" y1="650" x2="735" y2="630" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#B08767" stop-opacity=".35"/><stop offset=".45" stop-color="#D5AA81"/><stop offset=".78" stop-color="#C29A6D"/><stop offset="1" stop-color="#A57D54" stop-opacity=".5"/>
+    </linearGradient>
+    <linearGradient id="photon-light" x1="364" y1="277" x2="631" y2="763" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E8DEC1"/><stop offset=".35" stop-color="#F7ECCC"/><stop offset=".7" stop-color="#C9B48B"/><stop offset="1" stop-color="#E8DBBE"/>
+    </linearGradient>
+    <linearGradient id="disk-light" x1="433" y1="482" x2="489" y2="627" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#D8B48B" stop-opacity=".15"/><stop offset=".3" stop-color="#EBD1AC"/><stop offset=".55" stop-color="#FFF0CF"/><stop offset=".76" stop-color="#F0D8B2"/><stop offset="1" stop-color="#B98C6C" stop-opacity=".4"/>
+    </linearGradient>
+    <filter id="bloom-wide" x="-50%" y="-80%" width="200%" height="260%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="29"/></filter>
+    <filter id="bloom-mid" x="-40%" y="-60%" width="180%" height="220%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="14"/></filter>
+    <filter id="bloom-soft" x="-30%" y="-50%" width="160%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="6"/></filter>
+    <filter id="bloom-fine" x="-20%" y="-30%" width="140%" height="160%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="1.6"/></filter>
+  </defs>
+  <rect id="background" width="1024" height="1024" fill="url(#space)"/>
+  <g id="diffuse-lensing-glow" fill="none" filter="url(#bloom-wide)">
+    <path d="M 74 655 C 132 562 133 422 246 302 C 363 178 487 149 607 203 C 745 266 804 317 1047 325" stroke="#CAA27B" stroke-width="109" opacity=".4"/>
+    <path d="M 280 651 C 339 778 466 824 571 783 C 675 743 747 657 762 555" stroke="#B98A60" stroke-width="88" opacity=".37"/>
+  </g>
+  <g id="upper-lensed-disk">
+    <path id="upper-arc-body" fill="url(#upper-light)" filter="url(#bloom-mid)" d="M -79 748 C 31 685 76 644 102 549 C 137 420 201 294 310 223 C 421 149 539 153 643 201 C 754 251 817 303 926 302 L 1104 287 L 1104 355 C 935 388 837 407 755 444 C 721 352 650 284 558 261 C 448 233 337 294 282 388 C 237 466 232 553 276 630 C 183 675 64 722 -79 765 Z"/>
+    <path id="upper-inner-arc" d="M 145 643 C 162 571 176 436 264 335 C 338 250 429 204 523 216 C 627 228 685 294 759 344 C 843 374 938 354 1068 324" fill="none" stroke="#F3D9AC" stroke-width="33" opacity=".55" filter="url(#bloom-mid)"/>
+    <path id="left-arc-highlight" d="M 130 646 C 164 593 171 505 205 433 C 240 359 286 302 339 270" fill="none" stroke="#FFE6B9" stroke-width="24" opacity=".42" filter="url(#bloom-soft)"/>
+  </g>
+  <g id="lower-lensed-disk" fill="none">
+    <path d="M 284 641 C 314 723 402 792 491 794 C 603 800 723 691 752 586" stroke="url(#lower-light)" stroke-width="47" opacity=".92" filter="url(#bloom-mid)"/>
+    <path d="M 338 704 C 394 758 459 790 530 776 C 620 760 697 682 731 623" stroke="#DCB28A" stroke-width="20" opacity=".46" filter="url(#bloom-soft)"/>
+  </g>
+  <g id="event-horizon-and-photon-rim">
+    <ellipse cx="505" cy="510" rx="258" ry="250" fill="#1B1B13" stroke="#242318" stroke-width="13" opacity=".9" filter="url(#bloom-soft)"/>
+    <ellipse cx="505" cy="510" rx="247" ry="243" fill="url(#central-shadow)"/>
+    <ellipse cx="505" cy="510" rx="250" ry="246" fill="none" stroke="url(#photon-light)" stroke-width="8" opacity=".32" filter="url(#bloom-soft)"/>
+    <ellipse cx="505" cy="510" rx="250" ry="246" fill="none" stroke="url(#photon-light)" stroke-width="5" opacity=".88" filter="url(#bloom-fine)"/>
+    <path id="upper-photon-rim" d="M 270 594 C 245 513 261 422 321 350 C 377 283 447 259 514 266 C 613 275 700 343 735 432" fill="none" stroke="#F6EDCF" stroke-width="2.3" opacity=".66"/>
+    <path id="lower-photon-rim" d="M 322 678 C 370 729 429 756 493 757 C 602 758 704 681 742 585" fill="none" stroke="#F0DFC1" stroke-width="2.8" opacity=".6"/>
+  </g>
+  <g id="foreground-accretion-disk">
+    <path id="disk-diffuse-bloom" d="M -95 744 C 150 681 321 640 508 561 C 725 470 917 382 1113 298" fill="none" stroke="#D0A17B" stroke-width="115" opacity=".75" filter="url(#bloom-wide)"/>
+    <path id="disk-warm-bloom" d="M -95 744 C 150 681 321 640 508 561 C 725 470 917 382 1113 298" fill="none" stroke="#E8C49F" stroke-width="73" opacity=".8" filter="url(#bloom-mid)"/>
+    <path id="disk-bright-body" fill="url(#disk-light)" filter="url(#bloom-soft)" d="M -80 716 C 152 658 329 614 508 538 C 729 444 918 355 1106 265 L 1106 351 C 914 425 739 505 526 589 C 322 668 133 709 -80 762 Z"/>
+    <path id="disk-white-core" d="M -95 736 C 151 673 326 631 514 551 C 729 459 916 372 1113 290" fill="none" stroke="#FFECCC" stroke-width="26" opacity=".88" filter="url(#bloom-soft)"/>
+    <path id="disk-central-filament" d="M -76 732 C 159 670 336 627 516 550 C 729 458 916 372 1090 299" fill="none" stroke="#FFF3D8" stroke-width="9" opacity=".38" filter="url(#bloom-fine)"/>
+    <path id="disk-lower-filament" d="M 88 697 C 278 651 394 616 545 551 C 742 468 894 397 1035 338" fill="none" stroke="#FFF1D4" stroke-width="4" opacity=".22" filter="url(#bloom-fine)"/>
+  </g>
+</svg>

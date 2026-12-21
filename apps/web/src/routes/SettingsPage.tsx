@@ -413,7 +413,10 @@ export function SettingsPage() {
 
       <InsetGroup title="开发者">
         <div className="space-y-1 px-4 py-3 text-subhead">
-          <p className="text-ink">来自 B 站的 Solar42</p>
+          <p className="flex items-center gap-3 text-ink">
+            <img src="/solar42.svg" alt="Solar42 头像" className="h-12 w-12 rounded-full" />
+            <span>来自 B 站的 Solar42</span>
+          </p>
           <p className="space-x-4">
             <a
               href="https://space.bilibili.com/3493139880872318"

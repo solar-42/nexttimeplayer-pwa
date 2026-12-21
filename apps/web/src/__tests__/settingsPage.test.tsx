@@ -290,6 +290,7 @@ it("links the developer card to the Bilibili space and source code", async () =>
     "href",
     "https://space.bilibili.com/3493139880872318",
   );
+  expect(screen.getByRole("img", { name: "Solar42 头像" })).toHaveAttribute("src", "/solar42.svg");
   expect(screen.getByRole("link", { name: "源代码" })).toHaveAttribute(
     "href",
     "https://github.com/solar-42/nexttimeplayer-pwa",
